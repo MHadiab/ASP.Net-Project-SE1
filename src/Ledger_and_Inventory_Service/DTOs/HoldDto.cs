@@ -1,3 +1,5 @@
+using System;
+
 namespace Ledger_and_Inventory_Service.DTOs;
 
 public record MoneyDto(long Amount, string Currency);
@@ -20,4 +22,5 @@ public record HoldResponse(
     DateTimeOffset CreatedAt,
     DateTimeOffset? ResolvedAt
     );
-    
+
+public record ReleaseHoldRequest(string? Reason);
