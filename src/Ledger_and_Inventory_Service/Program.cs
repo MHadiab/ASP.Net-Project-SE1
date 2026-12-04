@@ -57,16 +57,20 @@ builder.Services.AddControllers()
         };
     });
 
+
+
 builder.Services.AddScoped<IHoldService, HoldService>();
-
-
 builder.Services.AddScoped<IPostingService, PostingService>();
 builder.Services.AddScoped<ICaptureService, CaptureService>();
 builder.Services.AddScoped<IJournalEntriesService, JournalEntriesService>();
 builder.Services.AddScoped<IBalanceService, BalanceService>();
-// builder.Services.AddScoped<IHoldService, HoldService>();
+
+//Validator
+builder.Services.AddValidatorsFromAssemblyContaining<CreateHoldValidator>();
+builder.Services.AddValidatorsFromAssemblyContaining<ReleaseHoldValidator>();
 
 
+//Global Exception Handler
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
 
