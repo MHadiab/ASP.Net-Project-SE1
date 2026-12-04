@@ -18,8 +18,8 @@ WORKDIR /app
 
 COPY --from=build /app/publish .
 
-ENV ASPNETCORE_HTTP_PORTS=8080
+ENV ASPNETCORE_HTTP_PORTS=8082
 
-EXPOSE 8080
+EXPOSE 8082
 
 ENTRYPOINT ["dotnet", "Ledger and Inventory Service.dll"]

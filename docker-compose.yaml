@@ -6,11 +6,14 @@
       - pgdata:/var/lib/postgresql/data
 
   ledger:
+    build:
+      context: .
+      dockerfile: Dockerfile
     image: labbank-ledger:local
     ports:
-      - "8080:8080"
+      - "8082:8082"
     environment:
-      ASPNETCORE_HTTP_PORTS: 8080
+      ASPNETCORE_HTTP_PORTS: 8082
       ConnectionStrings__Default: ${LEDGER_CONNECTION_STRING}
     depends_on:
       - db
