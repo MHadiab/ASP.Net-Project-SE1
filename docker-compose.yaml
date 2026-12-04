@@ -2,10 +2,18 @@
   db:
     image: postgres:17
     env_file: .env
-    ports:
-      - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+
+  ledger:
+    image: labbank-ledger:local
+    ports:
+      - "8080:8080"
+    environment:
+      ASPNETCORE_HTTP_PORTS: 8080
+      ConnectionStrings__Default: ${LEDGER_CONNECTION_STRING}
+    depends_on:
+      - db
 
 volumes:
   pgdata:
