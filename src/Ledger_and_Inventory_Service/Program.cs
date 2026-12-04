@@ -65,11 +65,6 @@ builder.Services.AddScoped<ICaptureService, CaptureService>();
 builder.Services.AddScoped<IJournalEntriesService, JournalEntriesService>();
 builder.Services.AddScoped<IBalanceService, BalanceService>();
 
-//Validator
-builder.Services.AddValidatorsFromAssemblyContaining<CreateHoldValidator>();
-builder.Services.AddValidatorsFromAssemblyContaining<ReleaseHoldValidator>();
-
-
 //Global Exception Handler
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
