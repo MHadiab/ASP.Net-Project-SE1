@@ -3,6 +3,8 @@ using Ledger_and_Inventory_Service.Data;
 using Ledger_and_Inventory_Service.Errors;
 using Ledger_and_Inventory_Service.Services;
 using Ledger_and_Inventory_Service.Services.Interfaces;
+using Ledger_and_Inventory_Service.Validators;
+using FluentValidation;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -57,16 +59,19 @@ builder.Services.AddControllers()
         };
     });
 
+
+
 builder.Services.AddScoped<IHoldService, HoldService>();
-
-
 builder.Services.AddScoped<IPostingService, PostingService>();
 builder.Services.AddScoped<ICaptureService, CaptureService>();
 builder.Services.AddScoped<IJournalEntriesService, JournalEntriesService>();
 builder.Services.AddScoped<IBalanceService, BalanceService>();
-// builder.Services.AddScoped<IHoldService, HoldService>();
 
+//Validators
+builder.Services.AddValidatorsFromAssemblyContaining<CreateHoldValidator>();
+builder.Services.AddValidatorsFromAssemblyContaining<ReleaseHoldValidator>();
 
+//Global Exception Handler
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
 
