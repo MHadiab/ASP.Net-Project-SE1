@@ -25,6 +25,7 @@ jobs:
 
       - name: Build
         run: dotnet build "src/Ledger_and_Inventory_Service/Ledger and Inventory Service.csproj" --no-restore
-
+      - name: Create .env
+        run: cp .env.example .env
       - name: Test
         run: dotnet test "tests/Ledger.Tests/Ledger.Tests.csproj" --logger "console;verbosity=normal"
