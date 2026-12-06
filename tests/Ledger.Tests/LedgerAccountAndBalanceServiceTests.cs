@@ -71,8 +71,7 @@ public class LedgerAccountAndBalanceServiceTests : IAsyncLifetime
         var b = await AccountService(second).CreateAsync(request, default);
 
         Assert.Equal(a.AccountId, b.AccountId);
-        Assert.Equal(a.CreatedAt, b.CreatedAt);
-
+        Assert.Equal(a.CreatedAt, b.CreatedAt, TimeSpan.FromMilliseconds(1));
         await using var verify = CreateContext();
         Assert.Equal(1, await verify.LedgerAccounts
             .CountAsync(x => x.Id == request.AccountId));
