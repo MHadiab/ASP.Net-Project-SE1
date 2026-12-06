@@ -52,6 +52,28 @@ namespace Ledger_and_Inventory_Service.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Ledger_and_Inventory_Service.Entities.AccountRegistrationKey", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("key");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("request_hash");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("account_registration_keys", (string)null);
+                });
+
             modelBuilder.Entity("Ledger_and_Inventory_Service.Entities.CaptureReceipt", b =>
                 {
                     b.Property<string>("Key")
