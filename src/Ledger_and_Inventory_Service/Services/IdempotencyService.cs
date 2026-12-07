@@ -1,0 +1,63 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Ledger_and_Inventory_Service.Data;
+using Ledger_and_Inventory_Service.Entities;
+using Ledger_and_Inventory_Service.Errors;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+
+namespace Ledger_and_Inventory_Service.Services;
+
+public class IdempotencyService(AppDbContext db)
+{
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
+    };
+
+    public async Task<TResponse> ExecuteAsync<TRequest, TResponse>(string operation, string? key,
+        TRequest request, int statusCode, Func<Task<TResponse>> action, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(key) || key.Length > 128)
+            throw new AppException("ERROR_VALIDATION", 400, "Idempotency-Key is required (maximum 128 characters)");
+        if (db.Database.CurrentTransaction is not null || db.ChangeTracker.HasChanges())
+            throw new InvalidOperationException("Idempotency requires a clean context and owns its transaction.");
+
+        var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request, Json)));
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            var retainUntil = now.AddHours(24);
+            var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO idempotency_keys
+                    (operation, key, request_hash, status_code, created_at, retain_until)
+                VALUES ({operation}, {key}, {hash}, {statusCode}, {now}, {retainUntil})
+                ON CONFLICT (operation, key) DO NOTHING
+                """, ct);
+            var record = await db.Set<IdempotencyRecord>()
+                .SingleAsync(row => row.Operation == operation && row.Key == key, ct);
+            if (record.RequestHash != hash)
+                throw new AppException("IDEMPOTENCY_KEY_REUSED", 409,
+                    "Idempotency key reused with a different request");
+            if (inserted == 0)
+            {
+                var replay = JsonSerializer.Deserialize<TResponse>(record.ResponseJson!, Json)!;
+                await transaction.CommitAsync(ct);
+                return replay;
+            }
+            var result = await action();
+            record.ResponseJson = JsonSerializer.Serialize(result, Json);
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            return result;
+        }
+        catch
+        {
+            if (transaction.GetDbTransaction().Connection is not null)
+                await transaction.RollbackAsync(CancellationToken.None);
+            db.ChangeTracker.Clear();
+            throw;
+        }
+    }
+}

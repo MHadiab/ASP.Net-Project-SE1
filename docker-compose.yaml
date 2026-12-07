@@ -7,5 +7,33 @@
     volumes:
       - pgdata:/var/lib/postgresql/data
 
+  ledger:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: labbank-ledger:local
+    ports:
+      - "8082:8082"
+    environment:
+      ASPNETCORE_HTTP_PORTS: 8082
+      ConnectionStrings__Default: ${LEDGER_CONNECTION_STRING}
+      RABBITMQ_URL: ${LEDGER_RABBITMQ_URL:-amqp://labbank:labbank-local@rabbitmq:5672/labbank}
+    depends_on:
+      - db
+      - rabbitmq
+
+  rabbitmq:
+    image: rabbitmq:4.2-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-labbank}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-labbank-local}
+      RABBITMQ_DEFAULT_VHOST: labbank
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq
+
 volumes:
   pgdata:
+  rabbitmqdata:

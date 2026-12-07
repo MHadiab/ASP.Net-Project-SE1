@@ -1,0 +1,12 @@
+.git
+.github
+**/bin
+**/obj
+**/node_modules
+**/dist
+TestResults
+.idea
+.env
+**/.env
+.env.*
+**/.env.*

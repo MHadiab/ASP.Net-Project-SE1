@@ -96,6 +96,7 @@ public class CaptureTests : IClassFixture<PostgresTestFixture>
         Assert.Equal(20L, balance.HeldAmount);
         Assert.Equal(1L, balance.Version);
         Assert.Equal(1, await db.JournalEntries.CountAsync(x => x.HoldId == seed.Hold));
+        Assert.Equal(1, await db.Set<OutboxMessage>().CountAsync(message => message.AggregateId == response.Entry.EntryId));
         Assert.True(await db.Holds.AnyAsync(x => x.AccountId == seed.Source && x.Amount == 20
             && x.Status == HoldStatus.Active));
 
@@ -216,12 +217,15 @@ public class CaptureTests : IClassFixture<PostgresTestFixture>
     {
         var seed = await SeedAsync();
         var key = Guid.NewGuid().ToString();
+        Guid postedEntryId;
         using (var scope = fixture.Factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            var service = new CaptureService(db, new FailAfterPosting(new PostingService(db)));
+            var failingPosting = new FailAfterPosting(new PostingService(db));
+            var service = new CaptureService(db, failingPosting);
             await Assert.ThrowsAsync<InvalidOperationException>(() => service.CaptureAsync(seed.Hold,
                 new CaptureHoldRequest("INTERNAL", seed.Destination, null), key, "capture-test"));
+            postedEntryId = failingPosting.PostedEntryId;
         }
         using var verify = fixture.Factory.Services.CreateScope();
         var fresh = verify.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -232,13 +236,18 @@ public class CaptureTests : IClassFixture<PostgresTestFixture>
         Assert.Equal(HoldStatus.Active, (await fresh.Holds.FindAsync(seed.Hold))!.Status);
         Assert.False(await fresh.JournalEntries.AnyAsync(x => x.HoldId == seed.Hold));
         Assert.False(await fresh.Set<CaptureReceipt>().AnyAsync(x => x.Key == key));
+        Assert.NotEqual(Guid.Empty, postedEntryId);
+        Assert.False(await fresh.Set<OutboxMessage>().AnyAsync(message => message.AggregateId == postedEntryId));
     }
 
     private class FailAfterPosting(IPostingService real) : IPostingService
     {
+        public Guid PostedEntryId { get; private set; }
+
         public async Task<JournalEntry> PostAsync(JournalEntry entry, CancellationToken cancellationToken = default)
         {
             await real.PostAsync(entry, cancellationToken);
+            PostedEntryId = entry.Id;
             throw new InvalidOperationException("Simulated failure before capture is saved");
         }
     }
