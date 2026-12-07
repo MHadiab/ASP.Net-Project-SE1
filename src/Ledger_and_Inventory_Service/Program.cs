@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Ledger_and_Inventory_Service.Data;
 using Ledger_and_Inventory_Service.Errors;
+using Ledger_and_Inventory_Service.Events;
 using Ledger_and_Inventory_Service.Services;
 using Ledger_and_Inventory_Service.Services.Interfaces;
 using Ledger_and_Inventory_Service.Validators;
@@ -63,6 +64,23 @@ builder.Services.AddControllers()
 
 builder.Services.AddScoped<IHoldService, HoldService>();
 builder.Services.AddScoped<IPostingService, PostingService>();
+builder.Services.AddScoped<IdempotencyService>();
+builder.Services.AddOptions<OutboxOptions>()
+    .Bind(builder.Configuration.GetSection("Outbox"))
+    .Configure(options =>
+    {
+        options.RabbitMqUrl = builder.Configuration["RABBITMQ_URL"] ?? "";
+        options.Enabled = builder.Configuration.GetValue<bool?>("Outbox:Enabled")
+            ?? !string.IsNullOrWhiteSpace(options.RabbitMqUrl);
+    })
+    .Validate(options => options.PollIntervalMs > 0 && options.PublishTimeoutMs > 0,
+        "Outbox polling interval and publish timeout must be positive.")
+    .Validate(options => !options.Enabled || Uri.TryCreate(options.RabbitMqUrl, UriKind.Absolute, out var uri)
+        && uri.Scheme is "amqp" or "amqps", "RABBITMQ_URL must be an AMQP URL when the relay is enabled.")
+    .ValidateOnStart();
+builder.Services.AddSingleton<IEventPublisher, RabbitMqEventPublisher>();
+builder.Services.AddScoped<OutboxDispatcher>();
+builder.Services.AddHostedService<OutboxRelay>();
 builder.Services.AddScoped<ICaptureService, CaptureService>();
 builder.Services.AddScoped<IJournalEntriesService, JournalEntriesService>();
 builder.Services.AddScoped<IBalanceService, BalanceService>();
