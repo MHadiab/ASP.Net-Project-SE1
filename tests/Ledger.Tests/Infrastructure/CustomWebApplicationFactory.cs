@@ -23,7 +23,8 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
         {
             var settings = new Dictionary<string, string?>
             {
-                ["ConnectionStrings:Default"] = _connectionString
+                ["ConnectionStrings:Default"] = _connectionString,
+                ["Outbox:Enabled"] = "false"
             };
 
             config.AddInMemoryCollection(settings);
