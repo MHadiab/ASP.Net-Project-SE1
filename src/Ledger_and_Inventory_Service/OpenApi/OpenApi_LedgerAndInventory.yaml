@@ -443,7 +443,12 @@ paths:
       description: |
         Read-only. Each entry carries `reference_id` (transfer id) and
         `correlation_id` so any movement can be traced to its origin. Reads come
-        from a consistent snapshot.
+        from a consistent snapshot within each request. Entries are ordered by
+        posted_at descending, then entry_number descending. The range is
+        inclusive at from and exclusive at to. Date-only boundaries use
+        Asia/Tehran midnight. Reuse next_cursor with the same filters; changing
+        filters or supplying an invalid cursor returns 400 ERROR_VALIDATION.
+        No snapshot across separate pages is guaranteed.
       parameters:
         - name: from
           in: query
@@ -496,6 +501,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/JournalEntryResponse'
+        '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 

@@ -85,6 +85,7 @@ builder.Services.AddScoped<OutboxDispatcher>();
 builder.Services.AddHostedService<OutboxRelay>();
 builder.Services.AddScoped<ICaptureService, CaptureService>();
 builder.Services.AddScoped<IJournalEntriesService, JournalEntriesService>();
+builder.Services.AddScoped<IJournalService, JournalService>();
 builder.Services.AddScoped<IBalanceService, BalanceService>();
 
 

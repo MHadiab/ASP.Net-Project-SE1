@@ -274,6 +274,10 @@ images. They use isolated containers, not the local broker or database.
 
 ## Running .NET Tests
 
+For the double-entry posting story (CSTAR-23 through CSTAR-26), journal read
+endpoints, immutability migration, and database runtime-role setup, see
+[docs/journal-story.md](docs/journal-story.md).
+
 ```powershell
 dotnet test ".\tests\Ledger.Tests\Ledger.Tests.csproj"
 ```
