@@ -10,12 +10,14 @@ using Ledger_and_Inventory_Service.BackgroundServices;
 using Ledger_and_Inventory_Service.Entities;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Ledger_and_Inventory_Service.Security;
 
 //import .env file
 try { DotNetEnv.Env.TraversePath().Load(); }
 catch (FileNotFoundException) { }
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddServiceAuthentication(builder.Configuration, builder.Environment);
 
 //overrides the default logs and displays the log as JSON in the console.
 builder.Logging.ClearProviders();
@@ -67,6 +69,8 @@ builder.Services.AddControllers()
 builder.Services.AddScoped<IHoldService, HoldService>();
 builder.Services.AddScoped<IPostingService, PostingService>();
 builder.Services.AddScoped<IdempotencyService>();
+builder.Services.AddScoped<ReverseService>();
+builder.Services.AddScoped<OperationInquiryService>();
 builder.Services.AddOptions<OutboxOptions>()
     .Bind(builder.Configuration.GetSection("Outbox"))
     .Configure(options =>
@@ -105,7 +109,22 @@ builder.Services.AddProblemDetails();
 
 //swagger
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new Microsoft.OpenApi.OpenApiInfo
+    {
+        Title = "LabBank S2 Ledger and Balance", Version = "2.0.0"
+    });
+    options.AddSecurityDefinition("ServiceToken", new Microsoft.OpenApi.OpenApiSecurityScheme
+    {
+        Type = Microsoft.OpenApi.SecuritySchemeType.Http, Scheme = "bearer",
+        Description = "Opaque service token issued by S2. Never enter tokens into public Swagger instances."
+    });
+    options.AddSecurityRequirement(document => new Microsoft.OpenApi.OpenApiSecurityRequirement
+    {
+        [new Microsoft.OpenApi.OpenApiSecuritySchemeReference("ServiceToken", document)] = []
+    });
+});
 
 
 //CORS: allow the React (Vite) frontend
@@ -151,6 +170,21 @@ if (app.Configuration.GetValue<bool>("SeedDemo"))
 
 app.UseCors("Frontend");
 app.UseExceptionHandler();
+app.Use(async (context, next) =>
+{
+    var header = context.Request.Headers["X-Correlation-ID"];
+    if (header.Count > 1 || header.Count == 1 && (string.IsNullOrWhiteSpace(header[0]) || header[0]!.Length > 64))
+        throw new AppException("ERROR_VALIDATION", 400, "Invalid X-Correlation-ID");
+    if (header.Count == 1) context.TraceIdentifier = header[0]!;
+    context.Response.OnStarting(() =>
+    {
+        context.Response.Headers["X-Correlation-ID"] = context.TraceIdentifier;
+        return Task.CompletedTask;
+    });
+    await next(context);
+});
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseSwagger();
 app.UseSwaggerUI();
 app.MapControllers();

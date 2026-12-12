@@ -27,6 +27,8 @@ public class IdempotencyService(AppDbContext db)
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         try
         {
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock(hashtextextended({operation + ":" + key}, 0))", ct);
             var now = DateTimeOffset.UtcNow;
             var retainUntil = now.AddHours(24);
             var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""

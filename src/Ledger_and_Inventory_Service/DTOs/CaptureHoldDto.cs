@@ -7,4 +7,4 @@ public record JournalEntryResponse(
     Guid EntryId, long EntryNumber, string EntryType, string ReferenceType,
     Guid? ReferenceId, string Description, MoneyDto Total, DateTimeOffset PostedAt,
     DateOnly BusinessDate, Guid? ReversesEntryId, bool IsReversed, string CorrelationId,
-    IReadOnlyList<JournalLineResponse> Lines);
+    IReadOnlyList<JournalLineResponse> Lines, string? ReversalReason = null, string? CaseId = null);

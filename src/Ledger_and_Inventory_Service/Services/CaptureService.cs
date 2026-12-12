@@ -51,19 +51,8 @@ public class CaptureService(AppDbContext db, IPostingService posting) : ICapture
                 return replay;
             }
 
-            var hold = (await db.Holds.FromSqlInterpolated($"""
-                SELECT h.*, h.xmin FROM holds AS h WHERE h.id = {holdId} FOR UPDATE
-                """).AsTracking().ToListAsync(ct)).SingleOrDefault()
+            var initial = await db.Holds.AsNoTracking().SingleOrDefaultAsync(hold => hold.Id == holdId, ct)
                 ?? throw new AppException("NOT_FOUND", 404, "Hold not found");
-
-            if (hold.Status == HoldStatus.Captured)
-                throw new AppException("HOLD_ALREADY_CAPTURED", 409, "Hold already captured");
-            if (hold.Status == HoldStatus.Expired)
-                throw new AppException("HOLD_EXPIRED", 409, "Hold has expired");
-            if (hold.Status != HoldStatus.Active)
-                throw new AppException("HOLD_NOT_ACTIVE", 409, "Hold is not active");
-            if (hold.ExpiresAt <= DateTimeOffset.UtcNow)
-                throw new AppException("HOLD_EXPIRED", 409, "Hold has expired");
 
             var destination = request.TransferType == "INTERNAL"
                 ? request.DestinationAccountId!.Value
@@ -71,12 +60,12 @@ public class CaptureService(AppDbContext db, IPostingService posting) : ICapture
                     .Where(x => x.AccountType == AccountType.SYSTEM && x.SystemCode == SystemAccountCode.CLEARING)
                     .Select(x => (Guid?)x.Id).SingleOrDefaultAsync(ct)
                     ?? throw new AppException("NOT_FOUND", 404, "CLEARING account not configured");
-            if (destination == hold.AccountId)
+            if (destination == initial.AccountId)
                 throw new AppException("ERROR_VALIDATION", 400, "Source and destination must differ");
 
             // Use the same order as PostingService: accounts first, then all balances in UUID order.
             // Lock the destination too before releasing the source reservation to avoid lock inversion.
-            var accountIds = new[] { hold.AccountId, destination }.OrderBy(x => x).ToArray();
+            var accountIds = new[] { initial.AccountId, destination }.OrderBy(x => x).ToArray();
             foreach (var id in accountIds)
             {
                 var account = (await db.LedgerAccounts.FromSqlInterpolated($"""
@@ -85,10 +74,10 @@ public class CaptureService(AppDbContext db, IPostingService posting) : ICapture
                     ?? throw new AppException("NOT_FOUND", 404, "Ledger account not found");
                 if (!account.PostingAllowed)
                     throw new AppException("ACCOUNT_BLOCKED", 422, "Account is blocked");
-                if (account.Currency != hold.Currency)
+                if (account.Currency != initial.Currency)
                     throw new AppException("CURRENCY_MISMATCH", 400, "Currency mismatch");
                 if (account.AccountType != AccountType.CUSTOMER
-                    && (id == hold.AccountId || request.TransferType == "INTERNAL"))
+                    && (id == initial.AccountId || request.TransferType == "INTERNAL"))
                     throw new AppException("ERROR_VALIDATION", 400, "Transfer requires customer accounts");
             }
 
@@ -99,10 +88,20 @@ public class CaptureService(AppDbContext db, IPostingService posting) : ICapture
                     SELECT * FROM account_balances WHERE account_id = {id} FOR UPDATE
                     """).AsTracking().ToListAsync(ct)).SingleOrDefault()
                     ?? throw new AppException("NOT_FOUND", 404, "Account balance not found");
-                if (id == hold.AccountId) source = balance;
+                await db.Entry(balance).ReloadAsync(ct);
+                if (id == initial.AccountId) source = balance;
             }
 
-            // Expiry is checked again after potentially waiting for account locks.
+            var hold = await db.Holds.FromSqlInterpolated($"""
+                SELECT h.*, h.xmin FROM holds AS h WHERE h.id = {holdId} FOR UPDATE
+                """).AsTracking().SingleAsync(ct);
+            await db.Entry(hold).ReloadAsync(ct);
+            if (hold.Status == HoldStatus.Captured)
+                throw new AppException("HOLD_ALREADY_CAPTURED", 409, "Hold already captured");
+            if (hold.Status == HoldStatus.Expired)
+                throw new AppException("HOLD_EXPIRED", 409, "Hold has expired");
+            if (hold.Status != HoldStatus.Active)
+                throw new AppException("HOLD_NOT_ACTIVE", 409, "Hold is not active");
             if (hold.ExpiresAt <= DateTimeOffset.UtcNow)
                 throw new AppException("HOLD_EXPIRED", 409, "Hold has expired");
             if (hold.Amount <= 0 || source!.HeldAmount < hold.Amount)

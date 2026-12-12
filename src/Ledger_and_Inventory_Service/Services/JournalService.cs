@@ -108,13 +108,14 @@ public class JournalService(AppDbContext db) : IJournalService
         throw Invalid("Dates must be yyyy-MM-dd (Asia/Tehran) or an ISO 8601 UTC timestamp ending in Z.");
     }
 
-    private static JournalEntryResponse Map(JournalEntry entry) => new(
+    internal static JournalEntryResponse Map(JournalEntry entry) => new(
         entry.Id, entry.EntryNumber, entry.EntryType.ToString(), entry.ReferenceType,
         entry.ReferenceId, entry.Description, new MoneyDto(entry.TotalAmount, entry.Currency),
         entry.PostedAt, entry.BusinessDate, entry.ReversesEntryId,
         entry.ReversedByEntry is not null, entry.CorrelationId,
         entry.Lines.OrderBy(line => line.LineNo).Select(line => new JournalLineResponse(
-            line.LineNo, line.AccountId, line.Direction.ToString(), line.Amount, line.BalanceAfter)).ToArray());
+            line.LineNo, line.AccountId, line.Direction.ToString(), line.Amount, line.BalanceAfter)).ToArray(),
+        entry.ReversalReason, entry.ReversalCaseId);
 
     private static AppException Invalid(string detail) =>
         new("ERROR_VALIDATION", 400, "Invalid journal query", detail);

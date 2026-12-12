@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Ledger_and_Inventory_Service.Controllers;
 
 [ApiController]
+[Microsoft.AspNetCore.Authorization.Authorize(Policy = Ledger_and_Inventory_Service.Security.ServicePermissions.Holds)]
 [Route("api/v1/holds")]
 public class CaptureController(ICaptureService captureService) : ControllerBase
 {
