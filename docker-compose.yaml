@@ -16,6 +16,12 @@
       - "8082:8082"
     environment:
       ASPNETCORE_HTTP_PORTS: 8082
+      ServiceAuth__Enabled: "true"
+      ServiceAuth__Clients__0__ClientId: S3
+      ServiceAuth__Clients__0__TokenSha256: ${S3_SERVICE_TOKEN_SHA256:-}
+      ServiceAuth__Clients__0__Scopes__0: ledger.read
+      ServiceAuth__Clients__0__Scopes__1: ledger.holds
+      ServiceAuth__Clients__0__Scopes__2: ledger.reverse
       ConnectionStrings__Default: ${LEDGER_CONNECTION_STRING}
       RABBITMQ_URL: ${LEDGER_RABBITMQ_URL:-amqp://labbank:labbank-local@rabbitmq:5672/labbank}
     depends_on:

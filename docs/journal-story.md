@@ -11,7 +11,8 @@
 
 Corrections append new entries; they never edit the original journal. Read
 responses compute `is_reversed` from the entry referencing the original via
-`reverses_entry_id`. Implementing the Reverse endpoint belongs to its own story.
+`reverses_entry_id`. The implemented Reverse endpoint and S3 recovery contract
+are now documented in [S2/S3 version 2.0.0](contracts/s2-s3-v2.md).
 
 ## Database setup
 
@@ -83,5 +84,5 @@ Verified on December 12, 2026:
 - Redocly CLI validated the source OpenAPI contract.
 - Frontend API types were regenerated and the production build passed.
 - EF reported no pending model changes after the new migration.
-- Existing compiler/analyzer warnings in `HoldController` and `CaptureTests`
-  remain; no new warnings were introduced by this change.
+- The S3 contract follow-up removes the unreachable return in `HoldController`.
+  The two existing xUnit analyzer warnings in `CaptureTests` remain.

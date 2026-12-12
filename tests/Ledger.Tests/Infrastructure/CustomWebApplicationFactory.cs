@@ -19,12 +19,15 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        builder.UseEnvironment("Testing");
         builder.ConfigureAppConfiguration((_, config) =>
         {
             var settings = new Dictionary<string, string?>
             {
                 ["ConnectionStrings:Default"] = _connectionString,
-                ["Outbox:Enabled"] = "false"
+                ["Outbox:Enabled"] = "false",
+                ["ServiceAuth:Enabled"] = "false",
+                ["HoldExpiry:IntervalSeconds"] = "3600"
             };
 
             config.AddInMemoryCollection(settings);

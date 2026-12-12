@@ -12,6 +12,7 @@ public class LedgerAccountsController(
     IBalanceService balanceService) : ControllerBase
 {
     [HttpPost]
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = Ledger_and_Inventory_Service.Security.ServicePermissions.Accounts)]
     [ProducesResponseType(typeof(LedgerAccountResponse), 201)]
     [ProducesResponseType(typeof(ProblemDetails), 400)]
     [ProducesResponseType(typeof(ProblemDetails), 409)]
@@ -33,6 +34,7 @@ public class LedgerAccountsController(
     }
 
     [HttpGet("{accountId:guid}")]
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = Ledger_and_Inventory_Service.Security.ServicePermissions.Read)]
     [ProducesResponseType(typeof(LedgerAccountResponse), 200)]
     [ProducesResponseType(typeof(ProblemDetails), 404)]
     [ProducesResponseType(typeof(ProblemDetails), 503)]
@@ -48,6 +50,7 @@ public class LedgerAccountsController(
     }
 
     [HttpPut("{accountId:guid}/permission")]
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = Ledger_and_Inventory_Service.Security.ServicePermissions.Accounts)]
     [ProducesResponseType(typeof(LedgerAccountResponse), 200)]
     [ProducesResponseType(typeof(ProblemDetails), 400)]
     [ProducesResponseType(typeof(ProblemDetails), 404)]
@@ -69,6 +72,7 @@ public class LedgerAccountsController(
     }
 
     [HttpGet("{accountId:guid}/balance")]
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = Ledger_and_Inventory_Service.Security.ServicePermissions.Read)]
     [ProducesResponseType(typeof(BalanceResponse), 200)]
     [ProducesResponseType(typeof(ProblemDetails), 404)]
     [ProducesResponseType(typeof(ProblemDetails), 503)]

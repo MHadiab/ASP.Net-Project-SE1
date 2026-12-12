@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Ledger_and_Inventory_Service.Controllers;
 
 [ApiController]
+[Microsoft.AspNetCore.Authorization.Authorize(Policy = Ledger_and_Inventory_Service.Security.ServicePermissions.Read)]
 [Route("api/v1/accounts/{id}/entries")]
 public class JournalEntriesController(
     IJournalEntriesService journalEntriesService) : ControllerBase

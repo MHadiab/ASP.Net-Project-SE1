@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Ledger_and_Inventory_Service.Controllers;
 
 [ApiController]
+[Microsoft.AspNetCore.Authorization.AllowAnonymous]
 public class HealthController(AppDbContext db) : ControllerBase
 {
     [HttpGet("/health")]

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: LabBank S2 - Balance & Ledger Service
-  version: 1.0.0
+  version: 2.0.0
   description: |
     API of the S2 service (LDG2-S): the system of record for money in LabBank.
 
@@ -16,7 +16,15 @@ info:
     * Lists use `limit` (max 200) and `cursor`, and return `next_cursor` (GEN-09).
     * `GET /health` and `GET /ready` are at the root (GEN-10).
 
-    No authentication is required in this version of the contract.
+    Business endpoints require Authorization: Bearer <opaque-service-token>.
+    S3 receives ledger.read, ledger.holds and ledger.reverse permissions.
+    Manual posting requires ledger.post; account provisioning requires ledger.accounts.
+    GET Hold requires ledger.holds; other implemented reads require ledger.read.
+    Missing/invalid/expired tokens return 401 UNAUTHORIZED; missing permissions return
+    403 FORBIDDEN. Only Development/Testing can disable authentication explicitly.
+    See docs/contracts/s2-s3-v2.md for provisioning, rotation and recovery.
+    Version 2 corrects the documented Hold field to capture_entry_id, matching
+    the existing wire response (version 1 spelling captured_entry_id was incorrect).
 
     Account permission: S1 owns the account status (active, frozen, closed). S2 only
     keeps a single operational flag, `posting_allowed`, set by S1. When it is false,
@@ -31,7 +39,11 @@ info:
 servers:
   - url: http://localhost:8082
     description: Local development (default port of S2, GEN-15)
+security:
+  - ServiceToken: []
 tags:
+  - name: Operations
+    description: Committed transfer state and recovery by operation and idempotency key.
   - name: Accounts
     description: Ledger accounts (opened by S1) and their posting permission.
   - name: Balance
@@ -74,6 +86,8 @@ paths:
               account_type: CUSTOMER
               currency: IRR
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '201':
           description: Account created with zero balance.
           headers:
@@ -96,6 +110,8 @@ paths:
         - $ref: '#/components/parameters/AccountId'
         - $ref: '#/components/parameters/CorrelationId'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: The ledger account.
           headers:
@@ -134,6 +150,8 @@ paths:
               allowed: false
               reason: Account frozen by S1
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Permission updated.
           headers:
@@ -160,6 +178,8 @@ paths:
         - $ref: '#/components/parameters/AccountId'
         - $ref: '#/components/parameters/CorrelationId'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Current balances.
           headers:
@@ -194,6 +214,9 @@ paths:
         the same `transfer_id` with a different account or amount
         returns 409 CONFLICT. A blocked account returns 422 ACCOUNT_BLOCKED. Two
         concurrent holds that together exceed the balance cannot both succeed.
+        A 422 INSUFFICIENT_FUNDS creates no hold, reservation or successful receipt.
+        After timeout/5xx retry the identical body/key or inquire by operation=HOLD
+        and idempotency_key. Never invent a new key to resolve an uncertain write.
         Suggested idempotency key: `{transfer_id}:hold`.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -210,6 +233,8 @@ paths:
               transfer_id: 0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11
               expires_in_seconds: 900
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '201':
           description: Hold created (or the existing hold replayed).
           headers:
@@ -226,7 +251,7 @@ paths:
                 status: ACTIVE
                 transfer_id: 0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11
                 expires_at: '2026-10-12T09:15:00Z'
-                captured_entry_id: null
+                capture_entry_id: null
                 created_at: '2026-10-12T09:00:00Z'
                 resolved_at: null
         '400': { $ref: '#/components/responses/ValidationError' }
@@ -249,6 +274,8 @@ paths:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/CorrelationId'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: A page of holds.
           headers:
@@ -270,6 +297,8 @@ paths:
         - $ref: '#/components/parameters/HoldId'
         - $ref: '#/components/parameters/CorrelationId'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: The hold.
           headers:
@@ -293,6 +322,11 @@ paths:
         same result. Releasing a captured hold returns 409 HOLD_ALREADY_CAPTURED.
         Release is always allowed, even when the account is blocked, so held
         funds are never stuck.
+        Idempotency-Key is required. Same key/body replays the original success for
+        at least 24 hours, including after a lost response. Changed body returns
+        409 IDEMPOTENCY_KEY_REUSED. Already EXPIRED holds return 200 unchanged.
+        On timeout/5xx retry the identical request or inquire with operation=RELEASE.
+        Persistence, reservation update and receipt are one atomic transaction.
       parameters:
         - $ref: '#/components/parameters/HoldId'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -304,8 +338,10 @@ paths:
             schema:
               $ref: '#/components/schemas/ReleaseHoldRequest'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
-          description: Hold is RELEASED.
+          description: Hold is RELEASED, or already EXPIRED, without duplicate financial effect.
           headers:
             X-Correlation-ID:
               $ref: '#/components/headers/CorrelationId'
@@ -354,6 +390,8 @@ paths:
                   transfer_type: EXTERNAL
                   description: Outbound interbank transfer
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Hold is CAPTURED and the entry is posted.
           headers:
@@ -382,6 +420,8 @@ paths:
       requestBody:
         $ref: '#/paths/~1api~1v1~1journal-entries/post/requestBody'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '201': { $ref: '#/paths/~1api~1v1~1journal-entries/post/responses/201' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -422,6 +462,8 @@ paths:
                 - { account_id: 0192a7d0-0000-7000-8000-000000000001, direction: DEBIT, amount: 10000000 }
                 - { account_id: 0192a7d1-0001-7000-8000-00000000a001, direction: CREDIT, amount: 10000000 }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '201':
           description: Entry posted.
           headers:
@@ -471,6 +513,8 @@ paths:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/CorrelationId'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: A page of entries.
           headers:
@@ -492,6 +536,8 @@ paths:
         - $ref: '#/components/parameters/EntryId'
         - $ref: '#/components/parameters/CorrelationId'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: The entry.
           headers:
@@ -515,11 +561,13 @@ paths:
         `reverses_entry_id`. The original is never modified. An entry can be
         reversed once (409 ENTRY_ALREADY_REVERSED) and a reversal entry cannot be
         reversed (409 ENTRY_NOT_REVERSIBLE). A reason is mandatory. If reversing
-        would make a customer balance negative, the default policy is 422
-        INSUFFICIENT_FUNDS (final policy to be confirmed with the instructors).
+        would leave a customer book balance below its held_amount, the policy is
+        422 INSUFFICIENT_FUNDS with no financial effect or successful receipt.
         Use this only for entries already posted; before capture use release.
-        Reversal is allowed even when an account is blocked (to be confirmed
-        with the instructors).
+        Reversal is allowed even when an account is blocked. Only full reversals
+        are supported. Same key/body replays the same 201 and entry_id for at least
+        24 hours; changed body returns 409 IDEMPOTENCY_KEY_REUSED. A different key
+        cannot reverse the original again. Requires ledger.reverse permission.
       parameters:
         - $ref: '#/components/parameters/EntryId'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -534,6 +582,8 @@ paths:
               reason: Interbank batch rejected after capture
               case_id: null
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '201':
           description: Reversal entry posted.
           headers:
@@ -610,6 +660,8 @@ paths:
         - $ref: '#/components/parameters/CorrelationId'
 
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Matching account journal lines.
           headers:
@@ -676,6 +728,8 @@ paths:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/CorrelationId'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: A page of statement items.
           headers:
@@ -705,6 +759,8 @@ paths:
           schema: { type: string, format: date }
         - $ref: '#/components/parameters/CorrelationId'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: The trial balance.
           headers:
@@ -718,10 +774,78 @@ paths:
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # ------------------------------------------------------------------ Health
+  /api/v1/transfers/{transferId}/operations:
+    get:
+      tags: [Operations]
+      operationId: getTransferOperations
+      summary: Read authoritative committed Hold, Capture and Reverse state
+      description: |
+        Requires ledger.read. Reads one primary-database snapshot joining the hold,
+        captured entry and full reversal, independently of event delivery.
+        observed_at is observation time; later operations can change this state.
+        An elapsed ACTIVE hold has overall EXPIRED even before the expiry worker
+        frees funds; hold.status remains persisted. A reversed transfer retains
+        hold.status=CAPTURED and has overall REVERSED. 404 means no committed hold
+        was visible, not proof a timed-out write cannot commit later. Recover
+        uncertain writes with the original body/key.
+      parameters:
+        - name: transferId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Committed transfer snapshot.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferOperationResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/operations:
+    get:
+      tags: [Operations]
+      operationId: getOperationByIdempotencyKey
+      summary: Recover a committed response without knowing hold_id
+      description: |
+        Requires ledger.read. Waits for a write with the same operation/key lock
+        to commit or roll back, then reads its receipt. status=COMMITTED,
+        http_status and response describe the original HTTP success; transfer is
+        a current snapshot and may have advanced. Failed/unknown keys return 404,
+        which is not permission to use a new key or assume financial failure.
+        Retry an uncertain original write with the identical body/key.
+        Receipts are retained at least 24 hours. Transfer inquiry survives receipt
+        cleanup. Capture receipts currently have no automatic cleanup.
+      parameters:
+        - name: operation
+          in: query
+          required: true
+          schema: { type: string, enum: [HOLD, CAPTURE, RELEASE, REVERSE] }
+        - name: idempotency_key
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Original committed response and current transfer state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperationInquiryResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /health:
     get:
       tags: [Health]
       operationId: getHealth
+      security: []
       summary: Liveness - the process is running
       responses:
         '200':
@@ -740,6 +864,7 @@ paths:
     get:
       tags: [Health]
       operationId: getReady
+      security: []
       summary: Readiness - dependencies such as the database are reachable
       responses:
         '200':
@@ -757,11 +882,17 @@ paths:
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
 components:
+  securitySchemes:
+    ServiceToken:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: S2-issued service token. Use HTTPS outside local development.
   parameters:
     IdempotencyKey:
       name: Idempotency-Key
       in: header
-      required: false
+      required: true
       description: |
         Repeating a request with the same key and the same body returns the same
         response. The same key with a different body returns 409
@@ -805,6 +936,21 @@ components:
       schema: { type: string }
 
   responses:
+    Unauthorized:
+      description: Missing, invalid, revoked or expired service token (401 UNAUTHORIZED).
+      headers:
+        WWW-Authenticate:
+          schema: { type: string }
+        X-Correlation-ID:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetails' }
+    Forbidden:
+      description: The service identity lacks the operation permission (403 FORBIDDEN).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetails' }
     ValidationError:
       description: Invalid or incomplete input (ERROR_VALIDATION, UNBALANCED_ENTRY, CURRENCY_MISMATCH, INVALID_DATE_RANGE).
       content:
@@ -1017,7 +1163,7 @@ components:
         status: { $ref: '#/components/schemas/HoldStatus' }
         transfer_id: { type: string, format: uuid }
         expires_at: { type: string, format: date-time }
-        captured_entry_id: { type: [string, 'null'], format: uuid }
+        capture_entry_id: { type: [string, 'null'], format: uuid }
         created_at: { type: string, format: date-time }
         resolved_at: { type: [string, 'null'], format: date-time }
     ReleaseHoldRequest:
@@ -1135,6 +1281,8 @@ components:
           format: date
           description: Financial day in Asia/Tehran.
         reverses_entry_id: { type: [string, 'null'], format: uuid }
+        reversal_reason: { type: [string, 'null'], maxLength: 300 }
+        case_id: { type: [string, 'null'], maxLength: 128 }
         is_reversed:
           type: boolean
           description: Derived from the existence of a reversal entry; never stored on the original.
@@ -1149,7 +1297,41 @@ components:
         reason: { type: string, minLength: 1, maxLength: 300 }
         case_id:
           type: [string, 'null']
+          maxLength: 128
           description: Reconciliation case id from S6 (optional).
+    TransferOperationResponse:
+      type: object
+      required: [transfer_id, observed_at, state, hold, capture, reversal]
+      properties:
+        transfer_id: { type: string, format: uuid }
+        observed_at: { type: string, format: date-time }
+        state: { type: string, enum: [ACTIVE, CAPTURED, RELEASED, EXPIRED, REVERSED] }
+        hold: { $ref: '#/components/schemas/HoldResponse' }
+        capture:
+          oneOf:
+            - $ref: '#/components/schemas/JournalEntryResponse'
+            - { type: 'null' }
+        reversal:
+          oneOf:
+            - $ref: '#/components/schemas/JournalEntryResponse'
+            - { type: 'null' }
+    OperationInquiryResponse:
+      type: object
+      required: [operation, idempotency_key, status, http_status, response, transfer]
+      properties:
+        operation: { type: string, enum: [HOLD, CAPTURE, RELEASE, REVERSE] }
+        idempotency_key: { type: string, maxLength: 128 }
+        status: { type: string, enum: [COMMITTED] }
+        http_status: { type: integer, enum: [200, 201] }
+        response:
+          oneOf:
+            - $ref: '#/components/schemas/HoldResponse'
+            - $ref: '#/components/schemas/CaptureHoldResponse'
+            - $ref: '#/components/schemas/JournalEntryResponse'
+        transfer:
+          oneOf:
+            - $ref: '#/components/schemas/TransferOperationResponse'
+            - { type: 'null' }
     PagedJournalEntries:
       type: object
       required: [items]
