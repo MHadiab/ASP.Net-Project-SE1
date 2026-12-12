@@ -220,7 +220,12 @@ export interface paths {
          * List journal entries with filters (for reconciliation, S6)
          * @description Read-only. Each entry carries `reference_id` (transfer id) and
          *     `correlation_id` so any movement can be traced to its origin. Reads come
-         *     from a consistent snapshot.
+         *     from a consistent snapshot within each request. Entries are ordered by
+         *     posted_at descending, then entry_number descending. The range is
+         *     inclusive at from and exclusive at to. Date-only boundaries use
+         *     Asia/Tehran midnight. Reuse next_cursor with the same filters; changing
+         *     filters or supplying an invalid cursor returns 400 ERROR_VALIDATION.
+         *     No snapshot across separate pages is guaranteed.
          */
         get: operations["listJournalEntries"];
         put?: never;
@@ -1333,6 +1338,7 @@ export interface operations {
                     "application/json": components["schemas"]["JournalEntryResponse"];
                 };
             };
+            400: components["responses"]["ValidationError"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["ServiceUnavailable"];
         };

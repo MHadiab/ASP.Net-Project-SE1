@@ -1,0 +1,7 @@
+GRANT USAGE ON SCHEMA public TO :"runtime_role";
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+    ledger_accounts, account_balances, holds, capture_receipts, idempotency_keys, outbox
+    TO :"runtime_role";
+GRANT SELECT, INSERT ON journal_entries, journal_lines TO :"runtime_role";
+REVOKE UPDATE, DELETE, TRUNCATE ON journal_entries, journal_lines FROM :"runtime_role";
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO :"runtime_role";

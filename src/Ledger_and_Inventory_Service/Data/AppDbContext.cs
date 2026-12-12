@@ -14,6 +14,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) :DbContext(opt
     public DbSet<AccountBalance> AccountBalances => Set<AccountBalance>();
     public DbSet<LedgerAccount> LedgerAccounts => Set<LedgerAccount>();
 
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        base.OnConfiguring(optionsBuilder);
+        optionsBuilder.AddInterceptors(new JournalImmutabilityInterceptor());
+    }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
