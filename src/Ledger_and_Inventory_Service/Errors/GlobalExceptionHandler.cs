@@ -42,6 +42,13 @@ public class GlobalExceptionHandler(
                 detail = a.Message;
                 break;
 
+            case Exception databaseError when databaseError is Npgsql.NpgsqlException { IsTransient: true }
+                or Microsoft.EntityFrameworkCore.DbUpdateException { InnerException: Npgsql.NpgsqlException { IsTransient: true } }
+                or InvalidOperationException { InnerException: Npgsql.NpgsqlException { IsTransient: true } }:
+                (status, code, title) = (503, "SERVICE_UNAVAILABLE", "Database temporarily unavailable");
+                detail = "Retry the identical request with the same Idempotency-Key or use operation inquiry.";
+                break;
+
             default:
                 (status, code, title) = (500, "INTERNAL_ERROR", "Unexpected error");
                 break;

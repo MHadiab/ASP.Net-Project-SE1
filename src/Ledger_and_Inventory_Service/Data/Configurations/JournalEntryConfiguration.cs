@@ -91,6 +91,9 @@ public class JournalEntryConfiguration
             .HasColumnName("reversal_reason")
             .HasMaxLength(300);
 
+        builder.Property(entry => entry.ReversalCaseId)
+            .HasColumnName("reversal_case_id").HasMaxLength(128);
+
         builder.Property(x => x.Description)
             .HasColumnName("description")
             .HasMaxLength(300)

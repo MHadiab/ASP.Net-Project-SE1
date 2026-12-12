@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Ledger_and_Inventory_Service.Controllers;
 
 [ApiController]
+[Microsoft.AspNetCore.Authorization.Authorize(Policy = Ledger_and_Inventory_Service.Security.ServicePermissions.Post)]
 public class PostingController(IPostingService posting, IdempotencyService idempotency) : ControllerBase
 {
     [HttpPost("api/v1/entries")]

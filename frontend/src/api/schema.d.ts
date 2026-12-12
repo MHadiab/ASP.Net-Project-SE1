@@ -112,6 +112,9 @@ export interface paths {
          *     the same `transfer_id` with a different account or amount
          *     returns 409 CONFLICT. A blocked account returns 422 ACCOUNT_BLOCKED. Two
          *     concurrent holds that together exceed the balance cannot both succeed.
+         *     A 422 INSUFFICIENT_FUNDS creates no hold, reservation or successful receipt.
+         *     After timeout/5xx retry the identical body/key or inquire by operation=HOLD
+         *     and idempotency_key. Never invent a new key to resolve an uncertain write.
          *     Suggested idempotency key: `{transfer_id}:hold`.
          */
         post: operations["createHold"];
@@ -154,6 +157,11 @@ export interface paths {
          *     same result. Releasing a captured hold returns 409 HOLD_ALREADY_CAPTURED.
          *     Release is always allowed, even when the account is blocked, so held
          *     funds are never stuck.
+         *     Idempotency-Key is required. Same key/body replays the original success for
+         *     at least 24 hours, including after a lost response. Changed body returns
+         *     409 IDEMPOTENCY_KEY_REUSED. Already EXPIRED holds return 200 unchanged.
+         *     On timeout/5xx retry the identical request or inquire with operation=RELEASE.
+         *     Persistence, reservation update and receipt are one atomic transaction.
          */
         post: operations["releaseHold"];
         delete?: never;
@@ -280,11 +288,13 @@ export interface paths {
          *     `reverses_entry_id`. The original is never modified. An entry can be
          *     reversed once (409 ENTRY_ALREADY_REVERSED) and a reversal entry cannot be
          *     reversed (409 ENTRY_NOT_REVERSIBLE). A reason is mandatory. If reversing
-         *     would make a customer balance negative, the default policy is 422
-         *     INSUFFICIENT_FUNDS (final policy to be confirmed with the instructors).
+         *     would leave a customer book balance below its held_amount, the policy is
+         *     422 INSUFFICIENT_FUNDS with no financial effect or successful receipt.
          *     Use this only for entries already posted; before capture use release.
-         *     Reversal is allowed even when an account is blocked (to be confirmed
-         *     with the instructors).
+         *     Reversal is allowed even when an account is blocked. Only full reversals
+         *     are supported. Same key/body replays the same 201 and entry_id for at least
+         *     24 hours; changed body returns 409 IDEMPOTENCY_KEY_REUSED. A different key
+         *     cannot reverse the original again. Requires ledger.reverse permission.
          */
         post: operations["reverseJournalEntry"];
         delete?: never;
@@ -369,6 +379,60 @@ export interface paths {
          *     each account. Read-only and does not affect the live transfer path.
          */
         get: operations["getTrialBalance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/transfers/{transferId}/operations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read authoritative committed Hold, Capture and Reverse state
+         * @description Requires ledger.read. Reads one primary-database snapshot joining the hold,
+         *     captured entry and full reversal, independently of event delivery.
+         *     observed_at is observation time; later operations can change this state.
+         *     An elapsed ACTIVE hold has overall EXPIRED even before the expiry worker
+         *     frees funds; hold.status remains persisted. A reversed transfer retains
+         *     hold.status=CAPTURED and has overall REVERSED. 404 means no committed hold
+         *     was visible, not proof a timed-out write cannot commit later. Recover
+         *     uncertain writes with the original body/key.
+         */
+        get: operations["getTransferOperations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Recover a committed response without knowing hold_id
+         * @description Requires ledger.read. Waits for a write with the same operation/key lock
+         *     to commit or roll back, then reads its receipt. status=COMMITTED,
+         *     http_status and response describe the original HTTP success; transfer is
+         *     a current snapshot and may have advanced. Failed/unknown keys return 404,
+         *     which is not permission to use a new key or assume financial failure.
+         *     Retry an uncertain original write with the identical body/key.
+         *     Receipts are retained at least 24 hours. Transfer inquiry survives receipt
+         *     cleanup. Capture receipts currently have no automatic cleanup.
+         */
+        get: operations["getOperationByIdempotencyKey"];
         put?: never;
         post?: never;
         delete?: never;
@@ -530,7 +594,7 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
             /** Format: uuid */
-            captured_entry_id?: string | null;
+            capture_entry_id?: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -616,6 +680,8 @@ export interface components {
             business_date: string;
             /** Format: uuid */
             reverses_entry_id?: string | null;
+            reversal_reason?: string | null;
+            case_id?: string | null;
             /** @description Derived from the existence of a reversal entry; never stored on the original. */
             is_reversed: boolean;
             correlation_id: string;
@@ -625,6 +691,28 @@ export interface components {
             reason: string;
             /** @description Reconciliation case id from S6 (optional). */
             case_id?: string | null;
+        };
+        TransferOperationResponse: {
+            /** Format: uuid */
+            transfer_id: string;
+            /** Format: date-time */
+            observed_at: string;
+            /** @enum {string} */
+            state: "ACTIVE" | "CAPTURED" | "RELEASED" | "EXPIRED" | "REVERSED";
+            hold: components["schemas"]["HoldResponse"];
+            capture: components["schemas"]["JournalEntryResponse"] | null;
+            reversal: components["schemas"]["JournalEntryResponse"] | null;
+        };
+        OperationInquiryResponse: {
+            /** @enum {string} */
+            operation: "HOLD" | "CAPTURE" | "RELEASE" | "REVERSE";
+            idempotency_key: string;
+            /** @enum {string} */
+            status: "COMMITTED";
+            /** @enum {integer} */
+            http_status: 200 | 201;
+            response: components["schemas"]["HoldResponse"] | components["schemas"]["CaptureHoldResponse"] | components["schemas"]["JournalEntryResponse"];
+            transfer: components["schemas"]["TransferOperationResponse"] | null;
         };
         PagedJournalEntries: {
             items: components["schemas"]["JournalEntryResponse"][];
@@ -704,6 +792,26 @@ export interface components {
         };
     };
     responses: {
+        /** @description Missing, invalid, revoked or expired service token (401 UNAUTHORIZED). */
+        Unauthorized: {
+            headers: {
+                "WWW-Authenticate"?: string;
+                "X-Correlation-ID": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetails"];
+            };
+        };
+        /** @description The service identity lacks the operation permission (403 FORBIDDEN). */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetails"];
+            };
+        };
         /** @description Invalid or incomplete input (ERROR_VALIDATION, UNBALANCED_ENTRY, CURRENCY_MISMATCH, INVALID_DATE_RANGE). */
         ValidationError: {
             headers: {
@@ -823,13 +931,13 @@ export interface operations {
     createLedgerAccount: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
                 /**
                  * @description Repeating a request with the same key and the same body returns the same
                  *     response. The same key with a different body returns 409
                  *     IDEMPOTENCY_KEY_REUSED.
                  */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Received or generated by the service and propagated to every downstream call and log line. */
                 "X-Correlation-ID"?: components["parameters"]["CorrelationId"];
             };
@@ -860,6 +968,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -888,6 +998,8 @@ export interface operations {
                     "application/json": components["schemas"]["LedgerAccountResponse"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -895,13 +1007,13 @@ export interface operations {
     setLedgerAccountPermission: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
                 /**
                  * @description Repeating a request with the same key and the same body returns the same
                  *     response. The same key with a different body returns 409
                  *     IDEMPOTENCY_KEY_REUSED.
                  */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Received or generated by the service and propagated to every downstream call and log line. */
                 "X-Correlation-ID"?: components["parameters"]["CorrelationId"];
             };
@@ -933,6 +1045,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -979,6 +1093,8 @@ export interface operations {
                     "application/json": components["schemas"]["BalanceResponse"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -1013,19 +1129,21 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
     createHold: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
                 /**
                  * @description Repeating a request with the same key and the same body returns the same
                  *     response. The same key with a different body returns 409
                  *     IDEMPOTENCY_KEY_REUSED.
                  */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Received or generated by the service and propagated to every downstream call and log line. */
                 "X-Correlation-ID"?: components["parameters"]["CorrelationId"];
             };
@@ -1067,7 +1185,7 @@ export interface operations {
                      *       "status": "ACTIVE",
                      *       "transfer_id": "0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11",
                      *       "expires_at": "2026-10-12T09:15:00Z",
-                     *       "captured_entry_id": null,
+                     *       "capture_entry_id": null,
                      *       "created_at": "2026-10-12T09:00:00Z",
                      *       "resolved_at": null
                      *     }
@@ -1076,6 +1194,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
@@ -1106,6 +1226,8 @@ export interface operations {
                     "application/json": components["schemas"]["HoldResponse"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -1113,13 +1235,13 @@ export interface operations {
     releaseHold: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
                 /**
                  * @description Repeating a request with the same key and the same body returns the same
                  *     response. The same key with a different body returns 409
                  *     IDEMPOTENCY_KEY_REUSED.
                  */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Received or generated by the service and propagated to every downstream call and log line. */
                 "X-Correlation-ID"?: components["parameters"]["CorrelationId"];
             };
@@ -1134,7 +1256,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Hold is RELEASED. */
+            /** @description Hold is RELEASED, or already EXPIRED, without duplicate financial effect. */
             200: {
                 headers: {
                     "X-Correlation-ID": components["headers"]["CorrelationId"];
@@ -1144,6 +1266,8 @@ export interface operations {
                     "application/json": components["schemas"]["HoldResponse"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             503: components["responses"]["ServiceUnavailable"];
@@ -1152,13 +1276,13 @@ export interface operations {
     captureHold: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
                 /**
                  * @description Repeating a request with the same key and the same body returns the same
                  *     response. The same key with a different body returns 409
                  *     IDEMPOTENCY_KEY_REUSED.
                  */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Received or generated by the service and propagated to every downstream call and log line. */
                 "X-Correlation-ID"?: components["parameters"]["CorrelationId"];
             };
@@ -1184,6 +1308,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
@@ -1193,13 +1319,13 @@ export interface operations {
     postEntry: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
                 /**
                  * @description Repeating a request with the same key and the same body returns the same
                  *     response. The same key with a different body returns 409
                  *     IDEMPOTENCY_KEY_REUSED.
                  */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Received or generated by the service and propagated to every downstream call and log line. */
                 "X-Correlation-ID"?: components["parameters"]["CorrelationId"];
             };
@@ -1210,6 +1336,8 @@ export interface operations {
         responses: {
             201: paths["/api/v1/journal-entries"]["post"]["responses"]["201"];
             400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
@@ -1251,19 +1379,21 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
     postJournalEntry: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
                 /**
                  * @description Repeating a request with the same key and the same body returns the same
                  *     response. The same key with a different body returns 409
                  *     IDEMPOTENCY_KEY_REUSED.
                  */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Received or generated by the service and propagated to every downstream call and log line. */
                 "X-Correlation-ID"?: components["parameters"]["CorrelationId"];
             };
@@ -1308,6 +1438,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
@@ -1339,6 +1471,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -1346,13 +1480,13 @@ export interface operations {
     reverseJournalEntry: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
                 /**
                  * @description Repeating a request with the same key and the same body returns the same
                  *     response. The same key with a different body returns 409
                  *     IDEMPOTENCY_KEY_REUSED.
                  */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Received or generated by the service and propagated to every downstream call and log line. */
                 "X-Correlation-ID"?: components["parameters"]["CorrelationId"];
             };
@@ -1384,6 +1518,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
@@ -1434,6 +1570,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -1472,6 +1610,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -1502,6 +1642,69 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getTransferOperations: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Received or generated by the service and propagated to every downstream call and log line. */
+                "X-Correlation-ID"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                transferId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Committed transfer snapshot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferOperationResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getOperationByIdempotencyKey: {
+        parameters: {
+            query: {
+                operation: "HOLD" | "CAPTURE" | "RELEASE" | "REVERSE";
+                idempotency_key: string;
+            };
+            header?: {
+                /** @description Received or generated by the service and propagated to every downstream call and log line. */
+                "X-Correlation-ID"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Original committed response and current transfer state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationInquiryResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };

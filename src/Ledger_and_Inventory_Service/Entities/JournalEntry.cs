@@ -20,6 +20,7 @@ public class JournalEntry
     public Guid? ReversesEntryId { get; set; }
 
     public string? ReversalReason { get; set; }
+    public string? ReversalCaseId { get; set; }
 
     public string Description { get; set; } = string.Empty;
 
