@@ -192,56 +192,62 @@ public async Task<HoldResponse> CreateHoldAsync(
     }
 
 
-    public async Task<HoldResponse> ReleaseHoldAsync(Guid holdId,ReleaseHoldRequest? request, string correlationId, CancellationToken ct)
-    {
-        var hold = await db.Holds.AsNoTracking()
-                       .SingleOrDefaultAsync(h => h.Id == holdId, ct)
-                   ?? throw new AppException(
-                       "HOLD_NOT_FOUND", 404, "Hold not found",
-                       $"Hold {holdId} does not exist.");
-        var accountId = hold.AccountId;
-        
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        
-        //قفل روی بالانس و برگردوندن ردیف
-        var balance = await db.AccountBalances
-            .FromSqlInterpolated($"""
-                                  SELECT * FROM account_balances
-                                  WHERE id_account = {accountId}
-                                  FOR UPDATE
-                                  """)
-            .SingleAsync(ct);
-        
+public async Task<HoldResponse> ReleaseHoldAsync(Guid holdId, ReleaseHoldRequest? request,
+    string correlationId, CancellationToken ct)
+{
+    // فقط account_id رو می‌خونیم (بدون tracking)، چون عوض نمی‌شه و برای گرفتن قفل لازمه
+    var accountId = await db.Holds.AsNoTracking()
+        .Where(h => h.Id == holdId)
+        .Select(h => (Guid?)h.AccountId)
+        .SingleOrDefaultAsync(ct)
+        ?? throw new AppException("HOLD_NOT_FOUND", 404, "Hold not found",
+            $"Hold {holdId} does not exist.");
 
-        switch (hold.Status)
-        {
-            case HoldStatus.Released:
-            case HoldStatus.Expired:
-                return MapToResponse(hold);
-            case HoldStatus.Captured:
-                throw new AppException("HOLD_ALREADY_CAPTUREd", 409,"Hold already captured","A captured hold cannot be released; use reversal instead.");
-        }
-        
-        //ACTIVE -> RELEASE
-        var now = DateTimeOffset.UtcNow;
-        hold.Status = HoldStatus.Released;
-        hold.ResolvedAt = now;
-        hold.ReleaseReason =  request?.Reason;
-        
-        balance.HeldAmount -= hold.Amount;
-        balance.Version++;
-        balance.UpdatedAt = now;
-        
-        if (balance.HeldAmount < 0)
-            throw new InvalidOperationException("held_amount became negative.");
-        
-        await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
-        
-        logger.LogInformation("Hold {HoldId} captured for account {AccountId}. correlation_id={CorrelationId}",hold,accountId,correlationId);
-        
-        return MapToResponse(hold);
+    // اگه IdempotencyService تراکنش باز کرده، بهش می‌پیوندیم
+    await using var tx = db.Database.CurrentTransaction is null
+        ? await db.Database.BeginTransactionAsync(ct) : null;
+
+
+    var balance = await db.AccountBalances
+        .FromSqlInterpolated($"""
+            SELECT * FROM account_balances
+            WHERE account_id = {accountId}
+            FOR UPDATE
+            """)
+        .AsTracking()
+        .SingleAsync(ct);
+
+    // ۲) بعد از قفل، Hold رو با tracking می‌خونیم
+    var hold = await db.Holds.SingleAsync(h => h.Id == holdId, ct);
+
+    switch (hold.Status)
+    {
+        case HoldStatus.Released:
+        case HoldStatus.Expired:
+            return MapToResponse(hold);            // تکراری: همون نتیجه، بدون تغییر
+        case HoldStatus.Captured:
+            throw new AppException("HOLD_ALREADY_CAPTURED", 409, "Hold already captured",
+                "A captured hold cannot be released; use reversal instead.");
     }
+
+    // ۳) ACTIVE → RELEASED (خود Hold قانونش رو می‌دونه)
+    hold.Release(request?.Reason);
+
+    balance.HeldAmount -= hold.Amount;
+    balance.Version++;
+    balance.UpdatedAt = DateTimeOffset.UtcNow;
+
+    if (balance.HeldAmount < 0)
+        throw new InvalidOperationException("held_amount became negative.");
+
+    await db.SaveChangesAsync(ct);
+    if (tx is not null) await tx.CommitAsync(ct);
+
+    logger.LogInformation("Hold {HoldId} released for account {AccountId}. correlation_id={CorrelationId}",
+        holdId, accountId, correlationId);
+
+    return MapToResponse(hold);
+}
 
 
     private static HoldResponse MapToResponse(Hold hold) => new(

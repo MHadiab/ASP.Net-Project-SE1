@@ -30,7 +30,7 @@ public class GlobalExceptionHandler(
         switch (ex)
         {
             case ValidationException v:
-                (status, code, title) = (400, "VALIDATION_ERROR", "Validation failed");
+                (status, code, title) = (400, "ERROR_VALIDATION", "Validation failed");
                 detail = "The request body or parameters are invalid.";
                 errors = v.Errors
                     .Select(e => new { field = e.PropertyName, message = e.ErrorMessage })

@@ -6,6 +6,8 @@ using Ledger_and_Inventory_Service.Services;
 using Ledger_and_Inventory_Service.Services.Interfaces;
 using Ledger_and_Inventory_Service.Validators;
 using FluentValidation;
+using Ledger_and_Inventory_Service.BackgroundServices;
+using Ledger_and_Inventory_Service.Entities;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -84,6 +86,13 @@ builder.Services.AddHostedService<OutboxRelay>();
 builder.Services.AddScoped<ICaptureService, CaptureService>();
 builder.Services.AddScoped<IJournalEntriesService, JournalEntriesService>();
 builder.Services.AddScoped<IBalanceService, BalanceService>();
+
+
+
+builder.Services.Configure<HoldExpiryOptions>(
+    builder.Configuration.GetSection("HoldExpiry"));
+builder.Services.AddScoped<IHoldExpiryService, HoldExpiryService>();
+builder.Services.AddHostedService<HoldExpiryWorker>();
 
 //Validators
 builder.Services.AddValidatorsFromAssemblyContaining<CreateHoldValidator>();

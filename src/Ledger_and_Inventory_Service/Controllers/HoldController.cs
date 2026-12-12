@@ -60,8 +60,10 @@ public class HoldsController(IHoldService holdService, IdempotencyService idempo
         if (request is not null)
             await releaseValidator.ValidateAndThrowAsync(request, ct);
 
-        var response = await holdService.ReleaseHoldAsync(holdId, request, correlationId, ct);
-        return Ok(response);
+        var response = await idempotency.ExecuteAsync("release-hold", idempotencyKey,
+            new { holdId, request }, 200,
+            () => holdService.ReleaseHoldAsync(holdId, request, correlationId, ct), ct);
+        return Ok(response);        return Ok(response);
     }
     
     
