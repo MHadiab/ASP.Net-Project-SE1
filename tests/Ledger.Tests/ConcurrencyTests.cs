@@ -34,7 +34,6 @@ public class ConcurrencyTests(PostgresTestFixture fixture) : IClassFixture<Postg
         public string? Code => Status >= HttpStatusCode.BadRequest
             ? JsonDocument.Parse(Body).RootElement.GetProperty("code").GetString() : null;
     }
-
     // همهٔ کارها پشت یک مانع منتظر می‌مانند و با هم رها می‌شوند.
     private static async Task<T[]> RunTogetherAsync<T>(IReadOnlyList<Func<Task<T>>> jobs)
     {
