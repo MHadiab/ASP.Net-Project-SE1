@@ -202,6 +202,11 @@ namespace Ledger_and_Inventory_Service.Migrations
 
             modelBuilder.Entity("Ledger_and_Inventory_Service.Entities.JournalEntry", b =>
                 {
+                    b.Property<string>("ReversalCaseId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("reversal_case_id");
+
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid")
                         .HasColumnName("id");

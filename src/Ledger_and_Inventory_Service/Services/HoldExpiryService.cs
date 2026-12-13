@@ -56,6 +56,8 @@ public class HoldExpiryService(AppDbContext db, ILogger<HoldExpiryService> log) 
         // ۳) بعد از قفل، وضعیت رو دوباره چک می‌کنیم
         var now = DateTimeOffset.UtcNow;
         var hold = await db.Holds.SingleAsync(h => h.Id == holdId, ct);
+        await db.Entry(balance).ReloadAsync(ct);
+        await db.Entry(hold).ReloadAsync(ct);
         if (hold.Status != HoldStatus.Active || hold.ExpiresAt > now)
             return false;                            // قبلاً Release/Capture/Expire شده
 

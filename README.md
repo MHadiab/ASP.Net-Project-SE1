@@ -3,6 +3,12 @@
 Ledger and balance service built with ASP.NET Core, EF Core, and PostgreSQL.
 This guide covers local setup and testing of the Session 4 ring endpoint by team S4.
 
+The implemented S2/S3 payment contract is [version 2.0.0](docs/contracts/s2-s3-v2.md).
+It covers service authentication, Hold/Capture/Release/Reverse, inquiry and recovery.
+Docker requires `S3_SERVICE_TOKEN_SHA256` in `.env`; follow that document to issue
+the token before starting `ledger`. Authentication is disabled in the local
+Development profile. Do not expose that profile to other machines.
+
 ## Prerequisites
 
 - .NET SDK 10 and version 10 of the `dotnet-ef` tool.
@@ -273,6 +279,10 @@ These tests require Docker and the `postgres:17` and `rabbitmq:4.2-management`
 images. They use isolated containers, not the local broker or database.
 
 ## Running .NET Tests
+
+For the double-entry posting story (CSTAR-23 through CSTAR-26), journal read
+endpoints, immutability migration, and database runtime-role setup, see
+[docs/journal-story.md](docs/journal-story.md).
 
 ```powershell
 dotnet test ".\tests\Ledger.Tests\Ledger.Tests.csproj"
