@@ -1,6 +1,6 @@
 using Ledger_and_Inventory_Service.DTOs;
 using Ledger_and_Inventory_Service.Errors;
-// using Ledger_and_Inventory_Service.Security;
+using Ledger_and_Inventory_Service.Security;
 using Ledger_and_Inventory_Service.Services.Interfaces;
 using Ledger_and_Inventory_Service.Validators;
 using Microsoft.AspNetCore.Authorization;
@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Ledger_and_Inventory_Service.Controllers;
 
 [ApiController]
-// [Authorize(Policy = ServicePermissions.Read)]
+[Authorize(Policy = ServicePermissions.Read)]
 [Route("api/v1/ledger-accounts/{accountId:guid}/statement")]
 public class StatementController(IStatementService statements) : ControllerBase
 {
