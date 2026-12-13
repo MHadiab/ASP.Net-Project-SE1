@@ -14,7 +14,7 @@ namespace Ledger.Tests;
 // جلسهٔ ۱۰ — تست‌های هم‌زمانی S2.
 // شش شرط تمرین: PostgreSQL واقعی (Testcontainers)، بدون تراکنش دور تست (هر درخواست HTTP تراکنش خودش را
 // Commit می‌کند)، شروع هم‌زمان با مانع، Pool کافی (پیش‌فرض Npgsql برابر ۱۰۰ است)، بررسی مستقیم دیتابیس، تکرار.
-// تعداد تکرار: پیش‌فرض ۱۰ (CI)؛ روی لپ‌تاپ:  RACE_ITERATIONS=20 dotnet test --filter "FullyQualifiedName~ConcurrencyTests"
+// تعداد تکرار: پیش‌فرض ۱۰ (CI)؛ :  RACE_ITERATIONS=20 dotnet test --filter "FullyQualifiedName~ConcurrencyTests"
 public class ConcurrencyTests(PostgresTestFixture fixture) : IClassFixture<PostgresTestFixture>
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
