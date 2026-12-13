@@ -46,7 +46,7 @@ public class HoldExpiryService(AppDbContext db, ILogger<HoldExpiryService> log) 
         var balance = await db.AccountBalances
             .FromSqlInterpolated($"""
                                   SELECT * FROM account_balances
-                                  WHERE id_account = {accountId}
+                                  WHERE account_id = {accountId}
                                   FOR UPDATE SKIP LOCKED
                                   """)
             .SingleOrDefaultAsync(ct);
