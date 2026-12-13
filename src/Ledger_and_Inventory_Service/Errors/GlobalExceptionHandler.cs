@@ -41,7 +41,14 @@ public class GlobalExceptionHandler(
                 (status, code, title) = (a.Status, a.Code, a.Title);
                 detail = a.Message;
                 break;
-
+            case Exception conflict when FindPostgres(conflict) is
+            { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation
+                or Npgsql.PostgresErrorCodes.SerializationFailure
+                or Npgsql.PostgresErrorCodes.DeadlockDetected }:
+                (status, code, title) = (409, "CONFLICT", "Conflict");
+                detail = "The request conflicted with a concurrent change. Retry the request.";
+                break;
+            
             case Exception databaseError when databaseError is Npgsql.NpgsqlException { IsTransient: true }
                 or Microsoft.EntityFrameworkCore.DbUpdateException { InnerException: Npgsql.NpgsqlException { IsTransient: true } }
                 or InvalidOperationException { InnerException: Npgsql.NpgsqlException { IsTransient: true } }:
@@ -75,5 +82,11 @@ public class GlobalExceptionHandler(
             HttpContext = ctx,
             ProblemDetails = problem
         });
+    }
+    private static Npgsql.PostgresException? FindPostgres(Exception? error)
+    {
+        for (; error is not null; error = error.InnerException)
+            if (error is Npgsql.PostgresException pg) return pg;
+        return null;
     }
 }
