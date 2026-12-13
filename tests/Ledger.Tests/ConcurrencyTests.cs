@@ -50,7 +50,6 @@ public class ConcurrencyTests(PostgresTestFixture fixture) : IClassFixture<Postg
         gate.SetResult();
         return await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(60));
     }
-
     private async Task<Reply> PostAsync(string kind, string path, string key, object body)
     {
         using var client = fixture.Factory.CreateClient();
