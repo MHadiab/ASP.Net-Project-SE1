@@ -142,4 +142,50 @@ public class IdempotencyTests(PostgresTestFixture fixture) : IClassFixture<Postg
             Body(hold, seed.Source, seed.Destination, Guid.NewGuid()), null);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
+
+    [Theory]
+    [InlineData("/api/v1/entries")]
+    [InlineData("/api/v1/journal-entries")]
+    public async Task Unbalanced_direct_posting_has_no_financial_or_idempotency_effect(string path)
+    {
+        var seed = await SeedAsync();
+        var reference = Guid.NewGuid();
+        var key = Guid.NewGuid().ToString();
+        int outboxCount;
+        using (var scope = fixture.Factory.Services.CreateScope())
+        {
+            outboxCount = await scope.ServiceProvider.GetRequiredService<AppDbContext>()
+                .Set<OutboxMessage>().CountAsync();
+        }
+        var body = new PostJournalEntryRequest("ADJUSTMENT", "MANUAL", reference,
+            "unbalanced request", "IRR", new[]
+            {
+                new PostJournalLineRequest(seed.Source, "DEBIT", 30),
+                new PostJournalLineRequest(seed.Destination, "CREDIT", 20)
+            });
+        using var failure = await SendAsync(path, body, key);
+        Assert.Equal(HttpStatusCode.BadRequest, failure.StatusCode);
+        Assert.Equal("UNBALANCED_ENTRY", (await failure.Content.ReadFromJsonAsync<JsonElement>())
+            .GetProperty("code").GetString());
+        using (var scope = fixture.Factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            Assert.False(await db.JournalEntries.AnyAsync(entry => entry.ReferenceId == reference));
+            Assert.False(await db.JournalLines.AnyAsync(line => line.AccountId == seed.Source
+                || line.AccountId == seed.Destination));
+            Assert.False(await db.Set<IdempotencyRecord>().AnyAsync(record => record.Key == key));
+            Assert.Equal(outboxCount, await db.Set<OutboxMessage>().CountAsync());
+            Assert.Equal(100L, (await db.AccountBalances.FindAsync(seed.Source))!.BookBalance);
+            Assert.Equal(0L, (await db.AccountBalances.FindAsync(seed.Destination))!.BookBalance);
+        }
+        using var retry = await SendAsync(path, Body(false, seed.Source, seed.Destination, reference), key);
+        Assert.Equal(HttpStatusCode.Created, retry.StatusCode);
+        var posted = (await retry.Content.ReadFromJsonAsync<JournalEntryResponse>(Json))!;
+        using var client = fixture.Factory.CreateClient();
+        var read = (await client.GetFromJsonAsync<JournalEntryResponse>(
+            $"/api/v1/journal-entries/{posted.EntryId}", Json))!;
+        Assert.Equal(posted.EntryId, read.EntryId);
+        Assert.Equal(posted.EntryNumber, read.EntryNumber);
+        Assert.Equal(posted.Lines, read.Lines);
+    }
 }

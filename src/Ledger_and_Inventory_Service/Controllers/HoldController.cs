@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Ledger_and_Inventory_Service.Controllers;
 
 [ApiController]
+[Microsoft.AspNetCore.Authorization.Authorize(Policy = Ledger_and_Inventory_Service.Security.ServicePermissions.Holds)]
 [Route("api/v1/holds")]
 public class HoldsController(IHoldService holdService, IdempotencyService idempotency,
     IValidator<CreateHoldRequest> createValidator,
@@ -60,7 +61,9 @@ public class HoldsController(IHoldService holdService, IdempotencyService idempo
         if (request is not null)
             await releaseValidator.ValidateAndThrowAsync(request, ct);
 
-        var response = await holdService.ReleaseHoldAsync(holdId, request, correlationId, ct);
+        var response = await idempotency.ExecuteAsync("release-hold", idempotencyKey,
+            new { holdId, request }, 200,
+            () => holdService.ReleaseHoldAsync(holdId, request, correlationId, ct), ct);
         return Ok(response);
     }
     

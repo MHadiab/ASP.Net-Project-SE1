@@ -30,7 +30,12 @@ public class GlobalExceptionHandler(
         switch (ex)
         {
             case ValidationException v:
-                (status, code, title) = (400, "VALIDATION_ERROR", "Validation failed");
+                // S1 account endpoints use a distinct validation error code.
+                var validationCode = ctx.Request.Path.StartsWithSegments("/api/v1/accounts")
+                    ? "VALIDATION_ERROR"
+                    : "ERROR_VALIDATION";
+
+                (status, code, title) = (400, validationCode, "Validation failed");
                 detail = "The request body or parameters are invalid.";
                 errors = v.Errors
                     .Select(e => new { field = e.PropertyName, message = e.ErrorMessage })
@@ -40,6 +45,20 @@ public class GlobalExceptionHandler(
             case AppException a:
                 (status, code, title) = (a.Status, a.Code, a.Title);
                 detail = a.Message;
+                break;
+            case Exception conflict when FindPostgres(conflict) is
+            { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation
+                or Npgsql.PostgresErrorCodes.SerializationFailure
+                or Npgsql.PostgresErrorCodes.DeadlockDetected }:
+                (status, code, title) = (409, "CONFLICT", "Conflict");
+                detail = "The request conflicted with a concurrent change. Retry the request.";
+                break;
+            
+            case Exception databaseError when databaseError is Npgsql.NpgsqlException { IsTransient: true }
+                or Microsoft.EntityFrameworkCore.DbUpdateException { InnerException: Npgsql.NpgsqlException { IsTransient: true } }
+                or InvalidOperationException { InnerException: Npgsql.NpgsqlException { IsTransient: true } }:
+                (status, code, title) = (503, "SERVICE_UNAVAILABLE", "Database temporarily unavailable");
+                detail = "Retry the identical request with the same Idempotency-Key or use operation inquiry.";
                 break;
 
             default:
@@ -68,5 +87,11 @@ public class GlobalExceptionHandler(
             HttpContext = ctx,
             ProblemDetails = problem
         });
+    }
+    private static Npgsql.PostgresException? FindPostgres(Exception? error)
+    {
+        for (; error is not null; error = error.InnerException)
+            if (error is Npgsql.PostgresException pg) return pg;
+        return null;
     }
 }

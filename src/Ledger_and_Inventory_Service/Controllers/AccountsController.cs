@@ -1,4 +1,4 @@
-﻿using FluentValidation;
+using FluentValidation;
 using FluentValidation.Results;
 using Ledger_and_Inventory_Service.DTOs;
 using Ledger_and_Inventory_Service.Services;
@@ -13,6 +13,7 @@ namespace Ledger_and_Inventory_Service.Controllers;
 // property) must become the S1 contract error VALIDATION_ERROR, which the global
 // exception handler produces for FluentValidation's ValidationException.
 [Route("api/v1/accounts")]
+[Microsoft.AspNetCore.Authorization.Authorize(Policy = Ledger_and_Inventory_Service.Security.ServicePermissions.Accounts)]
 public class AccountsController(
     ILedgerAccountService accounts,
     IdempotencyService idempotency) : ControllerBase
