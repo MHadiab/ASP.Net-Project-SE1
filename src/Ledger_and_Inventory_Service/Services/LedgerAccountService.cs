@@ -11,8 +11,7 @@ using Ledger_and_Inventory_Service.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Npgsql;
-using System.Security.Cryptography;
-using System.Text;
+
 
 namespace Ledger_and_Inventory_Service.Services;
 
@@ -160,77 +159,28 @@ public class LedgerAccountService(
         account.PostingAllowed,
         account.CreatedAt,
         account.UpdatedAt);
-        public async Task RegisterAsync(
-        Guid accountId,
-        string idempotencyKey,
-        CancellationToken ct)
+    public async Task RegisterAsync(Guid accountId, CancellationToken ct)
     {
-        var hash = Convert.ToHexString(SHA256.HashData(
-            Encoding.UTF8.GetBytes(accountId.ToString("D"))));
+        var now = DateTimeOffset.UtcNow;
 
-        for (var attempt = 0; ; attempt++)
-        {
-            // Same key and same body: same answer (204). Same key, other body: 409.
-            var key = await db.AccountRegistrationKeys
-                .AsNoTracking()
-                .FirstOrDefaultAsync(k => k.Key == idempotencyKey, ct);
+        // Runs inside IdempotencyService's transaction. ON CONFLICT DO NOTHING makes
+        // a repeated or concurrent registration of the same account a plain success.
+        var created = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                                                                     INSERT INTO ledger_accounts
+                                                                         (id, account_type, currency, posting_allowed, allow_negative, created_at, updated_at)
+                                                                     VALUES ({accountId}, 'CUSTOMER', 'IRR', true, false, {now}, {now})
+                                                                     ON CONFLICT (id) DO NOTHING
+                                                                     """, ct);
 
-            if (key is not null)
-            {
-                if (key.RequestHash != hash)
-                    throw new AppException(
-                        "IDEMPOTENCY_KEY_REUSED",
-                        409,
-                        "Idempotency key reused",
-                        "This key was already used with a different request body");
-                return;
-            }
+        if (created == 0) return;
 
-            var now = DateTimeOffset.UtcNow;
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+                                                       INSERT INTO account_balances (account_id, balance_book, held_amount, version, updated_at)
+                                                       VALUES ({accountId}, 0, 0, 0, {now})
+                                                       """, ct);
 
-            // The same account_id again (a retry, maybe with a new key) is a success.
-            if (!await db.LedgerAccounts.AnyAsync(a => a.Id == accountId, ct))
-            {
-                db.LedgerAccounts.Add(new LedgerAccount
-                {
-                    Id = accountId,
-                    AccountType = AccountType.CUSTOMER,
-                    Currency = "IRR",
-                    PostingAllowed = true,
-                    AllowNegative = false,
-                    CreatedAt = now,
-                    UpdatedAt = now,
-                    Balance = new AccountBalance
-                    {
-                        AccountId = accountId,
-                        UpdatedAt = now
-                    }
-                });
-            }
-
-            // Account and key are saved together, in one transaction.
-            db.AccountRegistrationKeys.Add(new AccountRegistrationKey
-            {
-                Key = idempotencyKey,
-                RequestHash = hash,
-                CreatedAt = now
-            });
-
-            try
-            {
-                await db.SaveChangesAsync(ct);
-                logger.LogInformation("Account {AccountId} registered by S1", accountId);
-                return;
-            }
-            catch (DbUpdateException ex)
-                when (IsUniqueViolation(ex) && attempt < 2)
-            {
-                // A concurrent request won; look at the state again.
-                db.ChangeTracker.Clear();
-            }
-        }
+        logger.LogInformation("Account {AccountId} registered by S1", accountId);
     }
-
     public Task SetActiveAsync(Guid accountId, bool active, CancellationToken ct) =>
         SetPermissionAsync(
             accountId,

@@ -14,7 +14,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) :DbContext(opt
     public DbSet<AccountBalance> AccountBalances => Set<AccountBalance>();
     public DbSet<LedgerAccount> LedgerAccounts => Set<LedgerAccount>();
 
-    public DbSet<AccountRegistrationKey> AccountRegistrationKeys => Set<AccountRegistrationKey>();
     
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

@@ -93,6 +93,7 @@ builder.Services.AddHostedService<OutboxRelay>();
 builder.Services.AddScoped<ICaptureService, CaptureService>();
 builder.Services.AddScoped<IJournalEntriesService, JournalEntriesService>();
 builder.Services.AddScoped<IBalanceService, BalanceService>();
+builder.Services.AddScoped<ILedgerAccountService, LedgerAccountService>();
 
 //Validators
 builder.Services.AddValidatorsFromAssemblyContaining<CreateHoldValidator>();

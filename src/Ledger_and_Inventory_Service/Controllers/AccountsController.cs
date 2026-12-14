@@ -1,6 +1,7 @@
 ﻿using FluentValidation;
 using FluentValidation.Results;
 using Ledger_and_Inventory_Service.DTOs;
+using Ledger_and_Inventory_Service.Services;
 using Ledger_and_Inventory_Service.Services.Interfaces;
 using Ledger_and_Inventory_Service.Validators;
 using Microsoft.AspNetCore.Mvc;
@@ -12,7 +13,9 @@ namespace Ledger_and_Inventory_Service.Controllers;
 // property) must become the S1 contract error VALIDATION_ERROR, which the global
 // exception handler produces for FluentValidation's ValidationException.
 [Route("api/v1/accounts")]
-public class AccountsController(ILedgerAccountService accounts) : ControllerBase
+public class AccountsController(
+    ILedgerAccountService accounts,
+    IdempotencyService idempotency) : ControllerBase
 {
     [HttpPost]
     public async Task<IActionResult> Register(
@@ -28,7 +31,19 @@ public class AccountsController(ILedgerAccountService accounts) : ControllerBase
         if (string.IsNullOrWhiteSpace(idempotencyKey) || idempotencyKey.Length > 128)
             throw Failure("Idempotency-Key", "Idempotency-Key header is required (max 128 characters).");
 
-        await accounts.RegisterAsync(request!.AccountId, idempotencyKey, ct);
+        // Same key + same body: stored answer. Same key + other body: 409 IDEMPOTENCY_KEY_REUSED.
+        await idempotency.ExecuteAsync(
+            "register-account",
+            idempotencyKey,
+            request!,
+            204,
+            async () =>
+            {
+                await accounts.RegisterAsync(request!.AccountId, ct);
+                return true;
+            },
+            ct);
+
         return NoContent();
     }
 

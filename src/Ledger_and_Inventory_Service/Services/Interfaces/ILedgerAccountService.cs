@@ -19,7 +19,13 @@ public interface ILedgerAccountService
         Guid accountId,
         UpdateAccountPermissionRequest request,
         CancellationToken ct);
-    Task RegisterAsync(Guid accountId, string idempotencyKey, CancellationToken ct);
 
-    Task SetActiveAsync(Guid accountId, bool active, CancellationToken ct);
+    Task RegisterAsync(
+        Guid accountId,
+        CancellationToken ct);
+
+    Task SetActiveAsync(
+        Guid accountId,
+        bool active,
+        CancellationToken ct);
 }
