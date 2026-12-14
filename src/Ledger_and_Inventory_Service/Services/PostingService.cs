@@ -29,7 +29,9 @@ public class PostingService(AppDbContext db) : IPostingService
             throw new InvalidOperationException(
                 "Save or discard pending tracked changes before posting.");
 
-        var lines = entry.Lines.ToArray();
+        var lines = entry.EntryType == JournalEntryType.REVERSAL
+            ? entry.Lines.OrderBy(line => line.Direction == JournalDirection.CREDIT ? 0 : 1).ThenBy(line => line.LineNo).ToArray()
+            : entry.Lines.ToArray();
         var accountIds = lines.Select(line => line.AccountId)
             .Distinct().OrderBy(id => id).ToArray();
 
@@ -43,6 +45,9 @@ public class PostingService(AppDbContext db) : IPostingService
 
         try
         {
+            if (entry.EntryType == JournalEntryType.REVERSAL)
+                await ValidateOriginalReversalAsync(entry, cancellationToken);
+
             // Keep account permissions stable while the balances are changed.
             var accounts = await LockAccountsAsync(accountIds, cancellationToken);
             var balances = await LockBalancesAsync(accountIds, cancellationToken);
@@ -171,15 +176,38 @@ public class PostingService(AppDbContext db) : IPostingService
             if (entry.ReversesEntryId is null || entry.ReversesEntryId == Guid.Empty
                 || entry.ReversesEntryId == entry.Id
                 || string.IsNullOrWhiteSpace(entry.ReversalReason)
-                || entry.ReversalReason.Length > 300)
+                || entry.ReversalReason.Length > 300 || entry.ReversalCaseId?.Length > 128)
                 throw new AppException("ERROR_VALIDATION", 400,
                     "A reversal requires the original entry and a reason");
         }
-        else if (entry.ReversesEntryId is not null || entry.ReversalReason is not null)
+        else if (entry.ReversesEntryId is not null || entry.ReversalReason is not null || entry.ReversalCaseId is not null)
         {
             throw new AppException("ERROR_VALIDATION", 400,
                 "Only reversal entries may specify reversal fields");
         }
+    }
+
+    private async Task ValidateOriginalReversalAsync(JournalEntry entry, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock(hashtextextended({"reverse:" + entry.ReversesEntryId}, 0))", ct);
+        var original = await db.JournalEntries.AsNoTracking().Include(row => row.Lines)
+            .SingleOrDefaultAsync(row => row.Id == entry.ReversesEntryId, ct)
+            ?? throw new AppException("NOT_FOUND", 404, "Original journal entry not found");
+        if (original.EntryType == JournalEntryType.REVERSAL)
+            throw new AppException("ENTRY_NOT_REVERSIBLE", 409, "A reversal entry cannot be reversed");
+        if (await db.JournalEntries.AnyAsync(row => row.ReversesEntryId == original.Id, ct))
+            throw new AppException("ENTRY_ALREADY_REVERSED", 409, "The entry has already been reversed");
+        var expected = original.Lines.Select(line => (line.AccountId,
+                Direction: line.Direction == JournalDirection.DEBIT ? JournalDirection.CREDIT : JournalDirection.DEBIT,
+                line.Amount)).OrderBy(line => line.AccountId).ThenBy(line => line.Direction).ThenBy(line => line.Amount);
+        var actual = entry.Lines.Select(line => (line.AccountId, line.Direction, line.Amount))
+            .OrderBy(line => line.AccountId).ThenBy(line => line.Direction).ThenBy(line => line.Amount);
+        if (entry.Currency != original.Currency || entry.ReferenceType != original.ReferenceType
+            || entry.ReferenceId != original.ReferenceId || entry.HoldId != original.HoldId
+            || !expected.SequenceEqual(actual))
+            throw new AppException("ERROR_VALIDATION", 400,
+                "A full reversal must preserve the original references and exactly invert every original line");
     }
 
     private async Task<Dictionary<Guid, LedgerAccount>> LockAccountsAsync(
