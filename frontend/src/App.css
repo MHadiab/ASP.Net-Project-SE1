@@ -1,3 +1,65 @@
+.hold-page {
+  width: min(640px, 100%);
+  margin-inline: auto;
+  padding: 32px 20px;
+  box-sizing: border-box;
+  text-align: start;
+  line-height: 1.9;
+}
+
+.hold-page h1 { font-size: 32px; margin: 8px 0 16px; letter-spacing: 0; }
+.hold-page h2 { font-size: 22px; line-height: 1.7; }
+.hold-eyebrow { color: var(--accent); }
+.hold-card {
+  margin-top: 24px;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+}
+.hold-card fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.hold-card legend { margin-bottom: 12px; font-weight: 600; color: var(--text-h); }
+.hold-card label { display: block; margin: 12px 0 6px; }
+.hold-card input, .hold-card textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  color: var(--text-h);
+  background: var(--code-bg);
+  font: inherit;
+}
+.hold-card input:disabled, .hold-card textarea:disabled { opacity: .7; }
+.hold-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.hold-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+.hold-page button {
+  border: 1px solid var(--accent-border);
+  border-radius: 6px;
+  padding: 10px 18px;
+  background: var(--accent);
+  color: white;
+  font: inherit;
+  cursor: pointer;
+}
+.hold-page button.hold-secondary { background: var(--accent-bg); color: var(--text-h); }
+.hold-page button:disabled { opacity: .55; cursor: not-allowed; }
+.hold-page :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.hold-hint { font-size: 14px; margin-top: 12px; }
+.hold-feedback { margin-top: 20px; overflow-wrap: anywhere; }
+.hold-uncertain { padding: 12px; border-inline-start: 3px solid var(--accent); background: var(--accent-bg); }
+.hold-state { font-weight: 600; color: var(--text-h); }
+.hold-card dl { margin-block: 16px; }
+.hold-card dt { font-size: 14px; }
+.hold-card dd { margin: 0 0 12px; color: var(--text-h); }
+.hold-card dd[dir=ltr] { font-family: var(--mono); font-size: 14px; text-align: end; }
+@media (max-width: 480px) {
+  .hold-page { padding: 24px 12px; }
+  .hold-card { padding: 16px; }
+  .hold-columns { grid-template-columns: 1fr; gap: 0; }
+}
+
 .counter {
   font-size: 16px;
   padding: 5px 10px;

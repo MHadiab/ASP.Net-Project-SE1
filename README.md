@@ -167,18 +167,17 @@ matching journal lines returns `200` with `items: []`. Errors use
 
 ## OpenAPI Contract and Swagger UI
 
-The source of truth for the contract is `openapi/ledger.yaml`. The copy under
-`src/.../OpenApi` is retained for compatibility with the previous structure
-and must stay synchronized when the contract changes.
+The source of truth for the contract is
+`src/Ledger_and_Inventory_Service/OpenApi/OpenApi_LedgerAndInventory.yaml`.
 
 ```powershell
-npx.cmd --yes @redocly/cli lint openapi/ledger.yaml
+npx.cmd --yes @redocly/cli lint src/Ledger_and_Inventory_Service/OpenApi/OpenApi_LedgerAndInventory.yaml
 ```
 
 To create the Swagger UI container for the first time, run from the repository root:
 
 ```powershell
-docker run -d --name swagger --restart unless-stopped -p 8088:8080 -v "${PWD}/openapi:/spec:ro" -e SWAGGER_JSON=/spec/ledger.yaml swaggerapi/swagger-ui
+docker run -d --name swagger --restart unless-stopped -p 8088:8080 -v "${PWD}/src/Ledger_and_Inventory_Service/OpenApi:/spec:ro" -e SWAGGER_JSON=/spec/OpenApi_LedgerAndInventory.yaml swaggerapi/swagger-ui
 ```
 
 If the container already exists, use `docker start swagger` instead of creating
@@ -203,6 +202,75 @@ Pop-Location
 The collection covers successful debit retrieval, invalid input, and a missing
 account. The success test also checks the boolean `is_reversed` field and
 that the supplied correlation ID is returned.
+
+## Idempotent Hold Creation and Direct Posting
+
+`POST /api/v1/holds` and `POST /api/v1/entries` require an `Idempotency-Key`
+header of at most 128 characters. `/api/v1/journal-entries` is an alias for
+direct posting and shares the same key scope. Hold keys have a separate scope.
+
+An identical key and request body replays the original successful `201` response
+without changing balances again. Reusing a key with a different body returns
+`409` with code `IDEMPOTENCY_KEY_REUSED`. Hashes use the parsed request DTO, so
+JSON property order does not matter. Missing or blank keys return `400`.
+
+The key, response, and business changes commit in one PostgreSQL transaction.
+Concurrent requests are serialized by `INSERT ... ON CONFLICT DO NOTHING`.
+Failed operations roll back their keys and can be retried. Records are retained
+for at least 24 hours; automatic cleanup is not currently enabled. Replays
+return the saved response even if the hold has subsequently changed state.
+
+Apply the new migration to an existing development database before starting:
+
+```powershell
+dotnet ef database update --project ".\src\Ledger_and_Inventory_Service\Ledger and Inventory Service.csproj"
+```
+
+## EntryPosted Events and RabbitMQ
+
+Every new journal entry, including hold capture, saves an `EntryPosted` event
+in `outbox` in the same transaction as its balances. A background relay publishes
+to the durable topic exchange `labbank.events` with routing key
+`ledger.EntryPosted`. It uses persistent messages, publisher confirms, and a
+stable `event_id` as `message_id`. Failed sends stay pending for retry.
+
+The contract and S4 counting agreement are in [docs/events/ledger.md](docs/events/ledger.md).
+The relay is enabled when `RABBITMQ_URL` is set, unless `Outbox__Enabled=false`.
+Without a URL, business operations still save events for later delivery.
+
+For local development:
+
+```powershell
+docker compose up -d db rabbitmq
+dotnet ef database update --project ".\src\Ledger_and_Inventory_Service\Ledger and Inventory Service.csproj"
+$env:RABBITMQ_URL = "amqp://labbank:labbank-local@localhost:5672/labbank"
+```
+
+Start the service normally after setting the URL. RabbitMQ management is at
+`http://localhost:15672`, using the local-only defaults `labbank` / `labbank-local`,
+vhost `labbank`. S4 declares and binds its durable `risk.velocity-counters` queue
+to `ledger.EntryPosted`. For an isolated manual test, declare that queue and
+binding in the management UI before posting an entry. S2 only declares the exchange.
+
+When running Ledger in Compose, `LEDGER_RABBITMQ_URL` supplies the container URL
+(default host `rabbitmq`). `LEDGER_CONNECTION_STRING` must also point to `db`
+with the actual database credentials. Restart/rebuild Ledger to load code changes.
+If changing RabbitMQ credentials, update both connection URLs to match.
+Compose publishes the broker ports only on localhost; a cross-machine test
+needs an agreed reachable broker and separate access credentials.
+
+To check outage recovery, stop only the broker with `docker compose stop rabbitmq`,
+post an entry, then run `docker compose start rabbitmq`. The entry commits while
+offline; the relay sends its pending event after recovery. Do not remove broker
+volumes during this test. An interruption after confirmation can cause a duplicate,
+so S4 must deduplicate by `event_id`.
+
+```powershell
+dotnet test ".\tests\Ledger.Tests\Ledger.Tests.csproj" --filter "FullyQualifiedName~Outbox"
+```
+
+These tests require Docker and the `postgres:17` and `rabbitmq:4.2-management`
+images. They use isolated containers, not the local broker or database.
 
 ## Running .NET Tests
 

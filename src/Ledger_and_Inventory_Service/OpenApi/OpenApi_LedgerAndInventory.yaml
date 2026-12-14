@@ -187,8 +187,11 @@ paths:
       description: |
         Reduces the available balance, does not change the book balance and
         creates no journal entry. Only one hold exists per `transfer_id`:
-        repeating with the same key (or the same account and amount) returns the
-        existing hold; the same `transfer_id` with a different account or amount
+        repeating the same key and body returns the original 201 response.
+        Changing the body with the same key returns 409 IDEMPOTENCY_KEY_REUSED.
+        Keys and successful responses are retained for at least 24 hours and
+        committed in the same transaction as the hold. With a different key,
+        the same `transfer_id` with a different account or amount
         returns 409 CONFLICT. A blocked account returns 422 ACCOUNT_BLOCKED. Two
         concurrent holds that together exceed the balance cannot both succeed.
         Suggested idempotency key: `{transfer_id}:hold`.
@@ -367,6 +370,24 @@ paths:
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # ----------------------------------------------------------------- Journal
+  /api/v1/entries:
+    post:
+      tags: [Journal]
+      operationId: postEntry
+      summary: Post a double-entry journal entry directly (alias)
+      description: Shares its idempotency key scope with POST /api/v1/journal-entries.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        $ref: '#/paths/~1api~1v1~1journal-entries/post/requestBody'
+      responses:
+        '201': { $ref: '#/paths/~1api~1v1~1journal-entries/post/responses/201' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /api/v1/journal-entries:
     post:
       tags: [Journal]
@@ -377,6 +398,11 @@ paths:
         data from the CASH_ISSUANCE system account). The sum of debit lines must
         equal the sum of credit lines, there must be at least one of each,
         amounts must be positive and the currency must be IRR.
+        Repeating the same Idempotency-Key and body returns the original 201
+        response. A different body with the same key returns 409
+        IDEMPOTENCY_KEY_REUSED. Keys and successful responses are retained for
+        at least 24 hours, in the same transaction as the entry and balances.
+        POST /api/v1/entries is an alias with the same key scope.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/CorrelationId'

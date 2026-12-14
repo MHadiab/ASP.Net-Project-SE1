@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentValidation;
+using Ledger_and_Inventory_Service.Services;
 using Ledger_and_Inventory_Service.DTOs;
 using Ledger_and_Inventory_Service.Services.Interfaces;
 using Microsoft.AspNetCore.Mvc;
@@ -10,7 +11,7 @@ namespace Ledger_and_Inventory_Service.Controllers;
 
 [ApiController]
 [Route("api/v1/holds")]
-public class HoldsController(IHoldService holdService,
+public class HoldsController(IHoldService holdService, IdempotencyService idempotency,
     IValidator<CreateHoldRequest> createValidator,
     IValidator<ReleaseHoldRequest> releaseValidator) : ControllerBase
 {
@@ -27,7 +28,8 @@ public class HoldsController(IHoldService holdService,
         
         await createValidator.ValidateAndThrowAsync(request, ct);
         
-        var response = await holdService.CreateHoldAsync(request, correlationId, idempotencyKey, ct);
+        var response = await idempotency.ExecuteAsync("create-hold", idempotencyKey, request, 201,
+            () => holdService.CreateHoldAsync(request, correlationId, idempotencyKey, ct), ct);
         return StatusCode(201, response);
     }
 

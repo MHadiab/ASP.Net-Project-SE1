@@ -50,7 +50,7 @@ public async Task<HoldResponse> CreateHoldAsync(
     
     //start transaction
     await using var transaction =
-        await db.Database.BeginTransactionAsync(ct);
+        db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
     
     // Lock the account balance row.
     // Other requests for this account must wait until this transaction ends.
@@ -84,7 +84,7 @@ public async Task<HoldResponse> CreateHoldAsync(
                 "Hold with this transfer_id exists with different parameters.");
         }
 
-        await transaction.CommitAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
         return MapToResponse(existingHold);
     }
     
@@ -168,7 +168,7 @@ public async Task<HoldResponse> CreateHoldAsync(
             "Hold with this transfer_id already exists.");
     }
 
-    await transaction.CommitAsync(ct);
+    if (transaction is not null) await transaction.CommitAsync(ct);
 
     logger.LogInformation(
         "Hold {HoldId} created for account {AccountId} with amount {Amount}",

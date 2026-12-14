@@ -9,7 +9,8 @@ npm.cmd run build
 npm.cmd run dev
 ```
 
-`gen:api` generates `src/api/schema.d.ts` from `../openapi/ledger.yaml`.
+`gen:api` generates `src/api/schema.d.ts` from the tracked contract at
+`../src/Ledger_and_Inventory_Service/OpenApi/OpenApi_LedgerAndInventory.yaml`.
 Commit the generated file and regenerate it whenever the contract changes.
 Capture the successful `gen:api` output for the Session 4 report.
 
@@ -19,7 +20,23 @@ The Vite development server proxies `/api` to `http://localhost:8082`;
 start the backend separately. Production hosting must configure its own API routing.
 
 TypeScript 5.9 is used to satisfy the installed OpenAPI generator's peer dependency.
-The optional Session 4 UI page has not been implemented.
+The Session 9 page creates holds through the typed API client. It uses one
+`crypto.randomUUID()` idempotency key and correlation ID per form. It saves the
+draft, original request, and successful response in `sessionStorage` for the
+current tab. Reloading the page keeps the same request identity.
+
+The submit button is disabled while a request is in flight, with a synchronous
+guard against repeated submits. After the first attempt, the original body is
+frozen. Network errors, timeouts (10 seconds), and HTTP 503/504 show an unknown
+outcome; retry sends the same key and body. A new form cannot be opened while
+the outcome is unknown. A definitive client error allows an explicit new form.
+Only an explicit new form creates another key.
+
+Hold states ACTIVE, CAPTURED, RELEASED, and EXPIRED are displayed as states.
+After success, a GET request can refresh the hold status without posting again.
+The UI displays the last received status, since replaying creation may return
+an older saved response. Amounts are restricted to positive JavaScript safe
+integers so that sending JSON does not silently change the amount.
 
 ## Original Template Notes
 

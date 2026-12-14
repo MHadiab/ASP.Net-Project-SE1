@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Ledger EntryPosted v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "event_type", "event_version", "occurred_at", "producer", "correlation_id", "aggregate_id", "data"],
+  "properties": {
+    "event_id": { "type": "string", "format": "uuid" },
+    "event_type": { "const": "EntryPosted" },
+    "event_version": { "const": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "producer": { "const": "ledger" },
+    "correlation_id": { "type": "string", "minLength": 1 },
+    "aggregate_id": { "type": "string", "format": "uuid" },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entry_id", "entry_number", "entry_type", "reference_id", "posted_at", "reverses_entry_id", "currency", "lines"],
+      "properties": {
+        "entry_id": { "type": "string", "format": "uuid" },
+        "entry_number": { "type": "integer", "minimum": 1 },
+        "entry_type": { "enum": ["TRANSFER_INTERNAL", "TRANSFER_EXTERNAL", "OPENING_BALANCE", "ADJUSTMENT", "REVERSAL"] },
+        "reference_id": { "type": ["string", "null"], "format": "uuid" },
+        "posted_at": { "type": "string", "format": "date-time" },
+        "reverses_entry_id": { "type": ["string", "null"], "format": "uuid" },
+        "currency": { "const": "IRR" },
+        "lines": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["account_id", "direction", "amount"],
+            "properties": {
+              "account_id": { "type": "string", "format": "uuid" },
+              "direction": { "enum": ["DEBIT", "CREDIT"] },
+              "amount": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 }
+            }
+          }
+        }
+      },
+      "allOf": [{
+        "if": { "properties": { "entry_type": { "const": "REVERSAL" } } },
+        "then": { "properties": { "reverses_entry_id": { "type": "string", "format": "uuid" } } },
+        "else": { "properties": { "reverses_entry_id": { "type": "null" } } }
+      }]
+    }
+  }
+}

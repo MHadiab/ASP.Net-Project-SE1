@@ -7,6 +7,7 @@ using Ledger_and_Inventory_Service.Data;
 using Ledger_and_Inventory_Service.Entities;
 using Ledger_and_Inventory_Service.Enums;
 using Ledger_and_Inventory_Service.Errors;
+using Ledger_and_Inventory_Service.Events;
 using Ledger_and_Inventory_Service.Services.Interfaces;
 using Ledger_and_Inventory_Service.Validators;
 using Microsoft.EntityFrameworkCore;
@@ -38,6 +39,7 @@ public class PostingService(AppDbContext db) : IPostingService
             ? await db.Database.BeginTransactionAsync(cancellationToken)
             : null;
         var transaction = existingTransaction ?? ownedTransaction!;
+        OutboxMessage? outboxMessage = null;
 
         try
         {
@@ -46,6 +48,7 @@ public class PostingService(AppDbContext db) : IPostingService
             var balances = await LockBalancesAsync(accountIds, cancellationToken);
 
             var now = DateTimeOffset.UtcNow;
+            now = now.AddTicks(-(now.Ticks % 10));
             entry.Id = entry.Id == Guid.Empty ? Guid.CreateVersion7() : entry.Id;
             entry.EntryNumber = 0; // PostgreSQL generates the journal number.
             entry.TotalAmount = total;
@@ -110,6 +113,9 @@ public class PostingService(AppDbContext db) : IPostingService
 
             db.JournalEntries.Add(entry);
             await db.SaveChangesAsync(cancellationToken);
+            outboxMessage = EntryPostedEvent.Create(entry);
+            db.Set<OutboxMessage>().Add(outboxMessage);
+            await db.SaveChangesAsync(cancellationToken);
 
             // Keep any previously tracked, unchanged balance projections current.
             foreach (var tracked in db.ChangeTracker.Entries<AccountBalance>().ToArray())
@@ -130,6 +136,7 @@ public class PostingService(AppDbContext db) : IPostingService
         {
             // Failure also aborts a caller-owned transaction: no partial posting.
             await transaction.RollbackAsync(CancellationToken.None);
+            if (outboxMessage is not null) db.Entry(outboxMessage).State = EntityState.Detached;
             foreach (var line in lines)
                 db.Entry(line).State = EntityState.Detached;
             db.Entry(entry).State = EntityState.Detached;
