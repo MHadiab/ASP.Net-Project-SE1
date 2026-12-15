@@ -1,4 +1,5 @@
 using Ledger_and_Inventory_Service.Data;
+using Ledger_and_Inventory_Service.DTOs;
 using Ledger_and_Inventory_Service.Entities;
 using Ledger_and_Inventory_Service.Enums;
 using Ledger_and_Inventory_Service.Errors;
@@ -11,6 +12,77 @@ namespace Ledger.Tests;
 [Trait("Category", "Integration")]
 public class PostingServiceTests : TestDatabase
 {
+    [Fact]
+    public async Task Book_balance_matches_net_journal_lines_per_account_after_each_posting()
+    {
+        var (source, destination) = await SeedAsync();
+        await AssertJournalBalancesAsync(2);
+
+        await using (var db = CreateContext())
+            await new PostingService(db).PostAsync(Transfer(source, destination, 40));
+        await AssertJournalBalancesAsync(4);
+
+        await using (var db = CreateContext())
+            await new PostingService(db).PostAsync(Transfer(destination, source, 15));
+        await AssertJournalBalancesAsync(6);
+
+        await using (var db = CreateContext())
+        {
+            var error = await Assert.ThrowsAsync<AppException>(() =>
+                new PostingService(db).PostAsync(Transfer(source, destination, 76)));
+            Assert.Equal("INSUFFICIENT_FUNDS", error.Code);
+        }
+        await AssertJournalBalancesAsync(6);
+    }
+
+    [Fact]
+    public async Task Book_balance_matches_net_journal_lines_per_account_after_reversal()
+    {
+        var (source, destination) = await SeedAsync();
+        Guid originalId;
+        await using (var db = CreateContext())
+        {
+            var transfer = await new PostingService(db).PostAsync(Transfer(source, destination, 40));
+            originalId = transfer.Id;
+        }
+        await AssertJournalBalancesAsync(4);
+
+        await using (var db = CreateContext())
+        {
+            var service = new ReverseService(db, new PostingService(db));
+            var reversal = await service.ReverseAsync(originalId, new ReverseEntryRequest("Correction"),
+                "cstar-16-reversal", CancellationToken.None);
+            Assert.Equal(originalId, reversal.ReversesEntryId);
+        }
+        await AssertJournalBalancesAsync(6);
+
+        await using var verify = CreateContext();
+        Assert.Equal(100L, (await verify.AccountBalances.FindAsync(source))!.BookBalance);
+        Assert.Equal(0L, (await verify.AccountBalances.FindAsync(destination))!.BookBalance);
+    }
+
+    private async Task AssertJournalBalancesAsync(int expectedLineCount)
+    {
+        // Read committed rows independently of the posting context and BalanceAfter.
+        await using var db = CreateContext();
+        var balances = await db.AccountBalances.ToDictionaryAsync(b => b.AccountId, b => b.BookBalance);
+        var lines = await db.JournalLines.Select(l => new { l.AccountId, l.Direction, l.Amount }).ToListAsync();
+        Assert.Equal(expectedLineCount, lines.Count);
+        var accounts = await db.LedgerAccounts.Select(a => a.Id).ToListAsync();
+        Assert.NotEmpty(accounts);
+        foreach (var id in accounts)
+        {
+            var expected = lines.Where(l => l.AccountId == id).Sum(l => l.Direction switch
+            {
+                JournalDirection.CREDIT => l.Amount,
+                JournalDirection.DEBIT => -l.Amount,
+                _ => throw new InvalidOperationException($"Unknown direction: {l.Direction}")
+            });
+            Assert.True(balances.TryGetValue(id, out var actual), $"Missing balance for {id}");
+            Assert.True(expected == actual, $"Account {id}: journal net {expected}, book balance {actual}");
+        }
+    }
+
     [Fact]
     public async Task Posts_entry_and_updates_balances_and_line_history()
     {
