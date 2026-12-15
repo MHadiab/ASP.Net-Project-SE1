@@ -30,7 +30,12 @@ public class GlobalExceptionHandler(
         switch (ex)
         {
             case ValidationException v:
-                (status, code, title) = (400, "ERROR_VALIDATION", "Validation failed");
+                // S1 account endpoints use a distinct validation error code.
+                var validationCode = ctx.Request.Path.StartsWithSegments("/api/v1/accounts")
+                    ? "VALIDATION_ERROR"
+                    : "ERROR_VALIDATION";
+
+                (status, code, title) = (400, validationCode, "Validation failed");
                 detail = "The request body or parameters are invalid.";
                 errors = v.Errors
                     .Select(e => new { field = e.PropertyName, message = e.ErrorMessage })

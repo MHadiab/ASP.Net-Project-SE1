@@ -12,6 +12,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 
+
 namespace Ledger_and_Inventory_Service.Services;
 
 public class LedgerAccountService(
@@ -158,4 +159,37 @@ public class LedgerAccountService(
         account.PostingAllowed,
         account.CreatedAt,
         account.UpdatedAt);
+    public async Task RegisterAsync(Guid accountId, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        // Runs inside IdempotencyService's transaction. ON CONFLICT DO NOTHING makes
+        // a repeated or concurrent registration of the same account a plain success.
+        var created = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                                                                     INSERT INTO ledger_accounts
+                                                                         (id, account_type, currency, posting_allowed, allow_negative, created_at, updated_at)
+                                                                     VALUES ({accountId}, 'CUSTOMER', 'IRR', true, false, {now}, {now})
+                                                                     ON CONFLICT (id) DO NOTHING
+                                                                     """, ct);
+
+        if (created == 0) return;
+
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+                                                       INSERT INTO account_balances (account_id, balance_book, held_amount, version, updated_at)
+                                                       VALUES ({accountId}, 0, 0, 0, {now})
+                                                       """, ct);
+
+        logger.LogInformation("Account {AccountId} registered by S1", accountId);
+    }
+    public Task SetActiveAsync(Guid accountId, bool active, CancellationToken ct) =>
+        SetPermissionAsync(
+            accountId,
+            new UpdateAccountPermissionRequest(active, null),
+            ct);
+
+    private static bool IsUniqueViolation(DbUpdateException ex) =>
+        ex.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation
+        };
 }

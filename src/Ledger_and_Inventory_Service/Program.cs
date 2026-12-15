@@ -1,15 +1,24 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Ledger_and_Inventory_Service.Data;
 using Ledger_and_Inventory_Service.Errors;
 using Ledger_and_Inventory_Service.Events;
 using Ledger_and_Inventory_Service.Services;
 using Ledger_and_Inventory_Service.Services.Interfaces;
+using Microsoft.AspNetCore.Builder;
 using Ledger_and_Inventory_Service.Validators;
 using FluentValidation;
 using Ledger_and_Inventory_Service.BackgroundServices;
 using Ledger_and_Inventory_Service.Entities;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Ledger_and_Inventory_Service.Security;
 
 //import .env file
@@ -91,6 +100,7 @@ builder.Services.AddScoped<ICaptureService, CaptureService>();
 builder.Services.AddScoped<IJournalEntriesService, JournalEntriesService>();
 builder.Services.AddScoped<IJournalService, JournalService>();
 builder.Services.AddScoped<IBalanceService, BalanceService>();
+builder.Services.AddScoped<ILedgerAccountService, LedgerAccountService>();
 builder.Services.AddScoped<IStatementService, StatementService>();
 
 
