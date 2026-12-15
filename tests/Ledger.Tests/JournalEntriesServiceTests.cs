@@ -52,6 +52,7 @@ public class JournalEntriesServiceTests : TestDatabase
         var reversal = Transfer(destination.Id, source.Id, 30);
         reversal.EntryType = JournalEntryType.REVERSAL;
         reversal.ReversesEntryId = original.Id;
+        reversal.ReferenceId = original.ReferenceId;
         reversal.ReversalReason = "Transfer failed";
         await PostAsync(reversal);
 
