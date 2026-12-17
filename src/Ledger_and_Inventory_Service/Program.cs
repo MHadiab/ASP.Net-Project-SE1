@@ -79,6 +79,8 @@ builder.Services.AddScoped<IHoldService, HoldService>();
 builder.Services.AddScoped<IPostingService, PostingService>();
 builder.Services.AddScoped<IdempotencyService>();
 builder.Services.AddScoped<ReverseService>();
+builder.Services.AddScoped<ReversalApprovalService>();
+builder.Services.AddHttpClient<IApprovalClient, ApprovalClient>();
 builder.Services.AddScoped<OperationInquiryService>();
 builder.Services.AddOptions<OutboxOptions>()
     .Bind(builder.Configuration.GetSection("Outbox"))
@@ -124,7 +126,7 @@ builder.Services.AddSwaggerGen(options =>
 {
     options.SwaggerDoc("v1", new Microsoft.OpenApi.OpenApiInfo
     {
-        Title = "LabBank S2 Ledger and Balance", Version = "2.0.0"
+        Title = "LabBank S2 Ledger and Balance", Version = "3.0.0"
     });
     options.AddSecurityDefinition("ServiceToken", new Microsoft.OpenApi.OpenApiSecurityScheme
     {

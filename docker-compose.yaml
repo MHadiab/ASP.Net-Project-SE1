@@ -22,7 +22,6 @@
       ServiceAuth__Clients__0__TokenSha256: ${S3_SERVICE_TOKEN_SHA256:-}
       ServiceAuth__Clients__0__Scopes__0: ledger.read
       ServiceAuth__Clients__0__Scopes__1: ledger.holds
-      ServiceAuth__Clients__0__Scopes__2: ledger.reverse
       # S1: مدیریت مشتری و حساب (ساخت حساب، permission، خواندن موجودی و صورتحساب
       ServiceAuth__Clients__1__ClientId: S1
       ServiceAuth__Clients__1__TokenSha256: ${S1_SERVICE_TOKEN_SHA256:-}
@@ -32,6 +31,11 @@
       ServiceAuth__Clients__2__ClientId: S4
       ServiceAuth__Clients__2__TokenSha256: ${S4_SERVICE_TOKEN_SHA256:-}
       ServiceAuth__Clients__2__Scopes__0: ledger.read
+      ServiceAuth__Clients__3__ClientId: S6
+      ServiceAuth__Clients__3__TokenSha256: ${S6_SERVICE_TOKEN_SHA256:-}
+      ServiceAuth__Clients__3__Scopes__0: ledger.reverse
+      Approvals__BaseUrl: ${S6_APPROVALS_BASE_URL:-}
+      Approvals__Token: ${S2_APPROVALS_TOKEN:-}
       
       ConnectionStrings__Default: ${LEDGER_CONNECTION_STRING}
       RABBITMQ_URL: ${LEDGER_RABBITMQ_URL:-amqp://labbank:labbank-local@rabbitmq:5672/labbank}

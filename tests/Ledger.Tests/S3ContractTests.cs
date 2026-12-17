@@ -85,7 +85,8 @@ public class S3ContractTests(PostgresTestFixture fixture) : IClassFixture<Postgr
                 .ExecuteUpdateAsync(update => update.SetProperty(account => account.PostingAllowed, false));
         }
         var reverseKey = Guid.NewGuid().ToString();
-        var reverseBody = new ReverseEntryRequest("Transfer compensation", "S3-case");
+        var reverseBody = new ReverseEntryRequest("Transfer compensation", "S3-case", Guid.NewGuid().ToString(),
+            capture.Entry.EntryId, new MoneyDto(80, "IRR"));
         using var reversed = await PostAsync($"/api/v1/journal-entries/{capture.Entry.EntryId}/reverse", reverseKey, reverseBody);
         Assert.Equal(HttpStatusCode.Created, reversed.StatusCode);
         var reversal = (await reversed.Content.ReadFromJsonAsync<JournalEntryResponse>(Json))!;
@@ -165,7 +166,8 @@ public class S3ContractTests(PostgresTestFixture fixture) : IClassFixture<Postgr
         var destinationHold = (await reserved.Content.ReadFromJsonAsync<HoldResponse>(Json))!;
         var key = Guid.NewGuid().ToString();
         var path = $"/api/v1/journal-entries/{capture.Entry.EntryId}/reverse";
-        var body = new ReverseEntryRequest("Insufficient available balance");
+        var body = new ReverseEntryRequest("Insufficient available balance", "case-2", Guid.NewGuid().ToString(),
+            capture.Entry.EntryId, new MoneyDto(80, "IRR"));
         using var failed = await PostAsync(path, key, body);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, failed.StatusCode);
         using (var scope = fixture.Factory.Services.CreateScope())
@@ -356,11 +358,13 @@ public class S3ContractTests(PostgresTestFixture fixture) : IClassFixture<Postgr
         var capture = (await captured.Content.ReadFromJsonAsync<CaptureHoldResponse>(Json))!;
         Assert.Equal("TRANSFER_EXTERNAL", capture.Entry.EntryType);
         using var reversed = await PostAsync($"/api/v1/journal-entries/{capture.Entry.EntryId}/reverse", Guid.NewGuid().ToString(),
-            new ReverseEntryRequest("External settlement rejected"));
+            new ReverseEntryRequest("External settlement rejected", "case-3", Guid.NewGuid().ToString(),
+                capture.Entry.EntryId, new MoneyDto(80, "IRR")));
         Assert.Equal(HttpStatusCode.Created, reversed.StatusCode);
         var reversal = (await reversed.Content.ReadFromJsonAsync<JournalEntryResponse>(Json))!;
         using var reverseAgain = await PostAsync($"/api/v1/journal-entries/{reversal.EntryId}/reverse", Guid.NewGuid().ToString(),
-            new ReverseEntryRequest("Cannot reverse a reversal"));
+            new ReverseEntryRequest("Cannot reverse a reversal", "case-4", Guid.NewGuid().ToString(),
+                reversal.EntryId, new MoneyDto(80, "IRR")));
         Assert.Equal(HttpStatusCode.Conflict, reverseAgain.StatusCode);
         var transfer = await GetAsync<TransferOperationResponse>($"/api/v1/transfers/{seed.Transfer}/operations");
         Assert.Equal("REVERSED", transfer.State);
