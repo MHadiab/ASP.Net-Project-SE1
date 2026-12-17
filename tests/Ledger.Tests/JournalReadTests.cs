@@ -1,4 +1,8 @@
 using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Extensions.Configuration;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Ledger_and_Inventory_Service.Data;
@@ -50,6 +54,107 @@ public class JournalReadTests(PostgresTestFixture fixture) : IClassFixture<Postg
         db.JournalEntries.AddRange(entries);
         await db.SaveChangesAsync();
         return (reference, account, entries);
+    }
+
+    [Fact]
+    public async Task Audit_reader_requires_read_scope_and_cannot_reverse()
+    {
+        var seed = await SeedAsync();
+        var reader = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        var holds = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+        using var host = fixture.Factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ServiceAuth:Enabled"] = "true",
+                ["ServiceAuth:Clients:0:ClientId"] = "S6",
+                ["ServiceAuth:Clients:0:TokenSha256"] = Hash(reader),
+                ["ServiceAuth:Clients:0:Scopes:0"] = "ledger.read",
+                ["ServiceAuth:Clients:1:ClientId"] = "holds-only",
+                ["ServiceAuth:Clients:1:TokenSha256"] = Hash(holds),
+                ["ServiceAuth:Clients:1:Scopes:0"] = "ledger.holds"
+            })));
+        using var client = host.CreateClient();
+        var detail = $"/api/v1/journal-entries/{seed.Entries[0].Id}";
+        foreach (var path in new[] { $"/api/v1/journal-entries?reference_id={seed.Reference}", detail })
+        {
+            client.DefaultRequestHeaders.Authorization = null;
+            using var anonymous = await client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", holds);
+            using var forbidden = await client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", reader);
+            using var allowed = await client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        }
+        using var denied = await client.PostAsJsonAsync(detail + "/reverse", new { });
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+
+    [Fact]
+    public async Task Reading_list_and_detail_preserves_journal_counts_and_account_state()
+    {
+        var seed = await SeedAsync();
+        var ids = seed.Entries[0].Lines.Select(l => l.AccountId).ToArray();
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var balances = db.AccountBalances.AsNoTracking().Where(b => ids.Contains(b.AccountId))
+            .OrderBy(b => b.AccountId).Select(b => new { b.AccountId, b.BookBalance, b.HeldAmount, b.Version, b.UpdatedAt });
+        var before = await balances.ToArrayAsync();
+        Assert.Equal(2, before.Length);
+        var entries = await db.JournalEntries.CountAsync();
+        var lines = await db.JournalLines.CountAsync();
+        using var client = fixture.Factory.CreateClient();
+        using var list = await client.GetAsync($"/api/v1/journal-entries?reference_id={seed.Reference}");
+        using var detail = await client.GetAsync($"/api/v1/journal-entries/{seed.Entries[0].Id}");
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+        Assert.Equal(entries, await db.JournalEntries.CountAsync());
+        Assert.Equal(lines, await db.JournalLines.CountAsync());
+        Assert.Equal(before, await balances.ToArrayAsync());
+    }
+
+    [Fact]
+    public async Task Combined_filters_keep_both_sides_and_original_trace_ids()
+    {
+        var seed = await SeedAsync();
+        var expected = seed.Entries[1];
+        using var client = fixture.Factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Correlation-ID", "audit-read");
+        using var response = await client.GetAsync(
+            $"/api/v1/journal-entries?reference_id={seed.Reference}&account_id={seed.Account}"
+            + "&entry_type=ADJUSTMENT&from=2026-12-12&to=2026-12-13&limit=1");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("audit-read", Assert.Single(response.Headers.GetValues("X-Correlation-ID")));
+        var page = (await response.Content.ReadFromJsonAsync<PagedJournalEntries>(Json))!;
+        var item = Assert.Single(page.Items);
+        Assert.Null(page.NextCursor);
+        Assert.Equal(expected.Id, item.EntryId);
+        Assert.Equal(expected.ReferenceId, item.ReferenceId);
+        Assert.Equal(expected.CorrelationId, item.CorrelationId);
+        Assert.Equal(expected.Lines.OrderBy(l => l.LineNo)
+                .Select(l => (l.LineNo, l.AccountId, l.Direction.ToString(), l.Amount)),
+            item.Lines.Select(l => (l.LineNo, l.AccountId, l.Direction, l.Amount)));
+    }
+
+    [Theory]
+    [InlineData("account_id")]
+    [InlineData("reference_id")]
+    [InlineData("entry_type")]
+    public async Task Combined_filters_reject_one_mismatched_field(string field)
+    {
+        var seed = await SeedAsync();
+        var other = await SeedAsync();
+        var account = field == "account_id" ? other.Account : seed.Account;
+        var reference = field == "reference_id" ? other.Reference : seed.Reference;
+        var type = field == "entry_type" ? "OPENING_BALANCE" : "ADJUSTMENT";
+        using var client = fixture.Factory.CreateClient();
+        var page = (await client.GetFromJsonAsync<PagedJournalEntries>(
+            $"/api/v1/journal-entries?reference_id={reference}&account_id={account}"
+            + $"&entry_type={type}&from=2026-12-12&to=2026-12-13", Json))!;
+        Assert.Empty(page.Items);
+        Assert.Null(page.NextCursor);
     }
 
     [Fact]
