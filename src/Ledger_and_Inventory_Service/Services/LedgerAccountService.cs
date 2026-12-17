@@ -84,9 +84,16 @@ public class LedgerAccountService(
         return Map(account);
     }
 
-    public async Task<LedgerAccountResponse> SetPermissionAsync(
+    public Task<LedgerAccountResponse> SetPermissionAsync(
         Guid accountId,
         UpdateAccountPermissionRequest request,
+        CancellationToken ct) =>
+        ApplyPermissionAsync(accountId, request, false, ct);
+
+    private async Task<LedgerAccountResponse> ApplyPermissionAsync(
+        Guid accountId,
+        UpdateAccountPermissionRequest request,
+        bool statusNotification,
         CancellationToken ct)
     {
         await using var transaction =
@@ -107,6 +114,13 @@ public class LedgerAccountService(
 
         var account = rows.SingleOrDefault()
             ?? throw NotFound(accountId);
+
+        // S1 sends state, not a reason edit. Compare only after acquiring the lock.
+        if (statusNotification && account.PostingAllowed == request.Allowed)
+        {
+            await transaction.CommitAsync(ct);
+            return Map(account);
+        }
 
         account.PostingAllowed = request.Allowed!.Value;
         account.Reason = string.IsNullOrWhiteSpace(request.Reason)
@@ -182,10 +196,7 @@ public class LedgerAccountService(
         logger.LogInformation("Account {AccountId} registered by S1", accountId);
     }
     public Task SetActiveAsync(Guid accountId, bool active, CancellationToken ct) =>
-        SetPermissionAsync(
-            accountId,
-            new UpdateAccountPermissionRequest(active, null),
-            ct);
+        ApplyPermissionAsync(accountId, new UpdateAccountPermissionRequest(active, null), true, ct);
 
     private static bool IsUniqueViolation(DbUpdateException ex) =>
         ex.InnerException is PostgresException
