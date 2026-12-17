@@ -99,6 +99,7 @@ builder.Services.AddHostedService<OutboxRelay>();
 builder.Services.AddScoped<ICaptureService, CaptureService>();
 builder.Services.AddScoped<IJournalEntriesService, JournalEntriesService>();
 builder.Services.AddScoped<IJournalService, JournalService>();
+builder.Services.AddScoped<TrialBalanceService>();
 builder.Services.AddScoped<IBalanceService, BalanceService>();
 builder.Services.AddScoped<ILedgerAccountService, LedgerAccountService>();
 builder.Services.AddScoped<IStatementService, StatementService>();
