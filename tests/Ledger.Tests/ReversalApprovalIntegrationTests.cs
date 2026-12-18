@@ -162,9 +162,10 @@ public class ReversalApprovalIntegrationTests(PostgresTestFixture fixture) : ICl
     }
 
     [Theory]
-    [InlineData("S3", HttpStatusCode.Forbidden)]
-    [InlineData("S6", HttpStatusCode.BadRequest)]
-    public async Task Reverse_requires_s6_identity_and_reverse_scope(string clientId, HttpStatusCode expected)
+    [InlineData("S3", "ledger.reverse", HttpStatusCode.Forbidden)]
+    [InlineData("S6", "ledger.read", HttpStatusCode.Forbidden)]
+    [InlineData("S6", "ledger.reverse", HttpStatusCode.BadRequest)]
+    public async Task Reverse_requires_s6_identity_and_reverse_scope(string clientId, string scope, HttpStatusCode expected)
     {
         var token = new string('a', 40);
         using var factory = fixture.Factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
@@ -172,11 +173,56 @@ public class ReversalApprovalIntegrationTests(PostgresTestFixture fixture) : ICl
             {
                 ["ServiceAuth:Enabled"] = "true", ["ServiceAuth:Clients:0:ClientId"] = clientId,
                 ["ServiceAuth:Clients:0:TokenSha256"] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))),
-                ["ServiceAuth:Clients:0:Scopes:0"] = "ledger.reverse"
+                ["ServiceAuth:Clients:0:Scopes:0"] = scope
             })));
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var response = await client.PostAsJsonAsync($"/api/v1/journal-entries/{Guid.NewGuid()}/reverse", new { });
         Assert.Equal(expected, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Approved_reverse_records_authenticated_identity_and_full_audit_evidence()
+    {
+        var seed = await SeedAsync();
+        var key = Guid.NewGuid().ToString();
+        var approval = Guid.NewGuid().ToString();
+        var correlation = Guid.NewGuid().ToString();
+        var token = new string('a', 40);
+        using var factory = fixture.Factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ServiceAuth:Enabled"] = "true", ["ServiceAuth:Clients:0:ClientId"] = "S6",
+                ["ServiceAuth:Clients:0:TokenSha256"] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))),
+                ["ServiceAuth:Clients:0:Scopes:0"] = "ledger.reverse"
+            })));
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/journal-entries/{seed.EntryId}/reverse");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Add("Idempotency-Key", key);
+        request.Headers.Add("X-Correlation-ID", correlation);
+        request.Content = JsonContent.Create(Body(seed.EntryId, approval), options: Json);
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var reversal = await response.Content.ReadFromJsonAsync<JournalEntryResponse>(Json);
+        Assert.NotNull(reversal);
+
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        const string identity = "S6";
+        const string approver = "operator-1";
+        const string caseId = "case-1";
+        const string amount = "80";
+        const string currency = "IRR";
+        var matches = await db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM reversal_approval_operations
+            WHERE idempotency_key = {key} AND approval_id = {approval} AND entry_id = {seed.EntryId}
+              AND reversal_id = {reversal.EntryId} AND initiated_by = {identity} AND correlation_id = {correlation}
+              AND approved_by = {approver} AND approved_at = {DateTimeOffset.Parse("2026-12-17T15:00:00Z")}
+              AND completed_at IS NOT NULL AND request_json->>'case_id' = {caseId}
+              AND request_json->'amount'->>'amount' = {amount}
+              AND request_json->'amount'->>'currency' = {currency}
+            """).SingleAsync();
+        Assert.Equal(1, matches);
     }
 }

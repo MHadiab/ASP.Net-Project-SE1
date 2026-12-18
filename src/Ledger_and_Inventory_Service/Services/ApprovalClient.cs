@@ -75,7 +75,7 @@ public sealed class ApprovalClient(HttpClient http, IConfiguration configuration
                 throw new AppException("SERVICE_UNAVAILABLE", 503, "Approval service returned invalid evidence");
             return consumed;
         }
-        catch (Exception exception) when (exception is HttpRequestException or JsonException
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or NotSupportedException
             || exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
             throw new AppException("SERVICE_UNAVAILABLE", 503, "Approval service could not confirm consumption");
