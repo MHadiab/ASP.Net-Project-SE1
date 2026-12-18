@@ -23,7 +23,8 @@ public class ReversalApprovalIntegrationTests(PostgresTestFixture fixture) : ICl
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
         { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
-    private async Task<(Guid EntryId, Guid Source, Guid Destination)> SeedAsync()
+    private async Task<(Guid EntryId, Guid Source, Guid Destination)> SeedAsync(
+        JournalEntryType entryType = JournalEntryType.TRANSFER_INTERNAL)
     {
         using var scope = fixture.Factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -36,7 +37,7 @@ public class ReversalApprovalIntegrationTests(PostgresTestFixture fixture) : ICl
         await db.SaveChangesAsync();
         var entry = await new PostingService(db).PostAsync(new JournalEntry
         {
-            EntryType = JournalEntryType.TRANSFER_INTERNAL, ReferenceType = "TRANSFER", ReferenceId = Guid.NewGuid(),
+            EntryType = entryType, ReferenceType = "TRANSFER", ReferenceId = Guid.NewGuid(),
             Description = "Approval test", CorrelationId = "approval-test", CreatedBy = "tests",
             Lines = [new JournalLine { AccountId = source, Direction = JournalDirection.DEBIT, Amount = 80 },
                 new JournalLine { AccountId = destination, Direction = JournalDirection.CREDIT, Amount = 80 }]
@@ -55,6 +56,75 @@ public class ReversalApprovalIntegrationTests(PostgresTestFixture fixture) : ICl
 
     private static ReverseEntryRequest Body(Guid entryId, string approval) =>
         new("Correction", "case-1", approval, entryId, new MoneyDto(80, "IRR"));
+
+    [Theory]
+    [InlineData(JournalEntryType.TRANSFER_INTERNAL)]
+    [InlineData(JournalEntryType.TRANSFER_EXTERNAL)]
+    public async Task Rejected_approval_rolls_back_and_retry_publishes_one_linked_reversal_event(JournalEntryType entryType)
+    {
+        var seed = await SeedAsync(entryType);
+        var key = Guid.NewGuid().ToString();
+        var approval = Guid.NewGuid().ToString();
+        var body = Body(seed.EntryId, approval);
+        fixture.Factory.Approvals.Reject[approval] = true;
+
+        using (var rejected = await ReverseAsync(seed.EntryId, key, body))
+            Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var original = await db.JournalEntries.AsNoTracking().Include(row => row.Lines)
+            .SingleAsync(row => row.Id == seed.EntryId);
+        Assert.False(await db.JournalEntries.AnyAsync(row => row.ReversesEntryId == seed.EntryId));
+        Assert.False(await db.Set<IdempotencyRecord>().AnyAsync(row => row.Key == key));
+        Assert.Equal(1, await db.Set<OutboxMessage>().CountAsync(row => row.AggregateId == seed.EntryId));
+        Assert.Equal(1, await db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM outbox WHERE payload->'data'->>'reference_id' = {original.ReferenceId!.Value.ToString()}
+            """).SingleAsync());
+        var failedSource = await db.AccountBalances.AsNoTracking().SingleAsync(row => row.AccountId == seed.Source);
+        var failedDestination = await db.AccountBalances.AsNoTracking().SingleAsync(row => row.AccountId == seed.Destination);
+        Assert.Equal((20L, 0L), (failedSource.BookBalance, failedSource.HeldAmount));
+        Assert.Equal((80L, 0L), (failedDestination.BookBalance, failedDestination.HeldAmount));
+
+        fixture.Factory.Approvals.Reject.TryRemove(approval, out _);
+        using var success = await ReverseAsync(seed.EntryId, key, body);
+        Assert.Equal(HttpStatusCode.Created, success.StatusCode);
+        var reversal = await success.Content.ReadFromJsonAsync<JournalEntryResponse>(Json);
+        Assert.NotNull(reversal);
+        using var replay = await ReverseAsync(seed.EntryId, key, body);
+        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+        Assert.Equal(await success.Content.ReadAsStringAsync(), await replay.Content.ReadAsStringAsync());
+
+        Assert.Equal(1, await db.JournalEntries.CountAsync(row => row.ReversesEntryId == seed.EntryId));
+        Assert.Equal(1, await db.Set<IdempotencyRecord>().CountAsync(row => row.Operation == "reverse-journal" && row.Key == key));
+        var source = await db.AccountBalances.AsNoTracking().SingleAsync(row => row.AccountId == seed.Source);
+        var destination = await db.AccountBalances.AsNoTracking().SingleAsync(row => row.AccountId == seed.Destination);
+        Assert.Equal((100L, 0L), (source.BookBalance, source.HeldAmount));
+        Assert.Equal((0L, 0L), (destination.BookBalance, destination.HeldAmount));
+
+        var originalAfter = await db.JournalEntries.AsNoTracking().Include(row => row.Lines)
+            .SingleAsync(row => row.Id == seed.EntryId);
+        Assert.Equal(original.PostedAt, originalAfter.PostedAt);
+        Assert.Equal(original.Lines.OrderBy(row => row.LineNo).Select(row => (row.Id, row.Direction, row.Amount, row.BalanceAfter)),
+            originalAfter.Lines.OrderBy(row => row.LineNo).Select(row => (row.Id, row.Direction, row.Amount, row.BalanceAfter)));
+        var message = await db.Set<OutboxMessage>().AsNoTracking().SingleAsync(row => row.AggregateId == reversal.EntryId);
+        Assert.Equal("ledger.EntryPosted", message.RoutingKey);
+        using var payload = JsonDocument.Parse(message.Payload);
+        var envelope = payload.RootElement;
+        var data = envelope.GetProperty("data");
+        Assert.Equal(message.EventId, envelope.GetProperty("event_id").GetGuid());
+        Assert.Equal(reversal.EntryId, envelope.GetProperty("aggregate_id").GetGuid());
+        Assert.Equal("REVERSAL", data.GetProperty("entry_type").GetString());
+        Assert.Equal(seed.EntryId, data.GetProperty("reverses_entry_id").GetGuid());
+        Assert.Equal(original.ReferenceId, data.GetProperty("reference_id").GetGuid());
+        Assert.Equal("IRR", data.GetProperty("currency").GetString());
+        var lines = data.GetProperty("lines").EnumerateArray().ToArray();
+        Assert.Equal(2, lines.Length);
+        Assert.Contains(lines, line => line.GetProperty("account_id").GetGuid() == seed.Source
+            && line.GetProperty("direction").GetString() == "CREDIT" && line.GetProperty("amount").GetInt64() == 80);
+        Assert.Contains(lines, line => line.GetProperty("account_id").GetGuid() == seed.Destination
+            && line.GetProperty("direction").GetString() == "DEBIT" && line.GetProperty("amount").GetInt64() == 80);
+    }
 
     [Fact]
     public async Task Lost_consume_response_rolls_back_and_same_key_recovers_with_audit()
@@ -122,6 +192,30 @@ public class ReversalApprovalIntegrationTests(PostgresTestFixture fixture) : ICl
     }
 
     [Fact]
+    public async Task Concurrent_different_approvals_for_one_entry_commit_only_one_reversal()
+    {
+        var seed = await SeedAsync();
+        var keys = new[] { Guid.NewGuid().ToString(), Guid.NewGuid().ToString() };
+        var results = await Task.WhenAll(keys.Select(key => ReverseAsync(seed.EntryId, key,
+            Body(seed.EntryId, Guid.NewGuid().ToString()))));
+        Assert.Single(results, result => result.StatusCode == HttpStatusCode.Created);
+        var conflict = Assert.Single(results, result => result.StatusCode == HttpStatusCode.Conflict);
+        using (var problem = JsonDocument.Parse(await conflict.Content.ReadAsStringAsync()))
+            Assert.Equal("ENTRY_ALREADY_REVERSED", problem.RootElement.GetProperty("code").GetString());
+        foreach (var result in results) result.Dispose();
+
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var reversal = await db.JournalEntries.AsNoTracking().SingleAsync(row => row.ReversesEntryId == seed.EntryId);
+        Assert.Equal(1, await db.Set<OutboxMessage>().CountAsync(row => row.AggregateId == reversal.Id));
+        Assert.Equal(1, await db.Set<IdempotencyRecord>().CountAsync(row => row.Operation == "reverse-journal" && keys.Contains(row.Key)));
+        var source = await db.AccountBalances.AsNoTracking().SingleAsync(row => row.AccountId == seed.Source);
+        var destination = await db.AccountBalances.AsNoTracking().SingleAsync(row => row.AccountId == seed.Destination);
+        Assert.Equal((100L, 0L), (source.BookBalance, source.HeldAmount));
+        Assert.Equal((0L, 0L), (destination.BookBalance, destination.HeldAmount));
+    }
+
+    [Fact]
     public async Task Failure_after_consumption_rolls_back_and_retry_completes()
     {
         var seed = await SeedAsync();
@@ -148,6 +242,14 @@ public class ReversalApprovalIntegrationTests(PostgresTestFixture fixture) : ICl
             Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
             Assert.False(await db.JournalEntries.AnyAsync(row => row.ReversesEntryId == seed.EntryId));
             Assert.False(await db.Set<IdempotencyRecord>().AnyAsync(row => row.Key == key));
+            var referenceId = await db.JournalEntries.Where(row => row.Id == seed.EntryId).Select(row => row.ReferenceId).SingleAsync();
+            Assert.Equal(1, await db.Database.SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM outbox WHERE payload->'data'->>'reference_id' = {referenceId!.Value.ToString()}
+                """).SingleAsync());
+            var source = await db.AccountBalances.AsNoTracking().SingleAsync(row => row.AccountId == seed.Source);
+            var destination = await db.AccountBalances.AsNoTracking().SingleAsync(row => row.AccountId == seed.Destination);
+            Assert.Equal((20L, 0L), (source.BookBalance, source.HeldAmount));
+            Assert.Equal((80L, 0L), (destination.BookBalance, destination.HeldAmount));
             Assert.Contains(await scope.ServiceProvider.GetRequiredService<ReversalApprovalService>().GetPendingAsync(default),
                 row => row.IdempotencyKey == key);
         }
