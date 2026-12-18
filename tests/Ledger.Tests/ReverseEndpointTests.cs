@@ -179,6 +179,8 @@ public class ReverseEndpointTests(PostgresTestFixture fixture) : IClassFixture<P
     [InlineData("blank-reason")]
     [InlineData("mismatched-entry")]
     [InlineData("wrong-amount")]
+    [InlineData("missing-case")]
+    [InlineData("missing-approval")]
     public async Task Invalid_requests_return_400_without_financial_effect_or_receipt(string scenario)
     {
         var seed = await SeedAsync();
@@ -194,6 +196,8 @@ public class ReverseEndpointTests(PostgresTestFixture fixture) : IClassFixture<P
             case "blank-reason": body = body with { Reason = " " }; break;
             case "mismatched-entry": body = body with { EntryId = Guid.NewGuid() }; break;
             case "wrong-amount": body = body with { Amount = new MoneyDto(79, "IRR") }; break;
+            case "missing-case": body = body with { CaseId = null }; break;
+            case "missing-approval": body = body with { ApprovalId = null }; break;
         }
 
         using var response = await ReverseAsync(pathEntryId, requestKey, body);

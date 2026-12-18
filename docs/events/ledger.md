@@ -71,9 +71,9 @@ manual entries. No account numbers, IBANs, or credentials are included.
 - A full reversal identifies its original entry through `reverses_entry_id`.
   Remove the original contribution from its original day/window, not the
   reversal's day. Do not count the reversal as a new transfer.
-- Version 1 defines full reversals only. Partial reversal is not supported by
-  this contract. The HTTP reversal endpoint remains separate, unfinished work;
-  this event implementation does not add it.
+- Version 1 defines full reversals only. Partial reversal is not supported.
+  S6 can request a full reversal through the implemented HTTP endpoint after
+  human approval; see `../contracts/cstar-2-reversal-handoff.md`.
 - Delivery order is not guaranteed. S4 must handle a reversal arriving before
   the original, and deduplicate by `event_id` in the same transaction as its
   counter changes. Acknowledge only after committing.
@@ -92,7 +92,8 @@ a later retry. There is no broker I/O in the business transaction.
 
 If the relay stops after a broker confirm but before committing `published_at`,
 the event is delivered again. Its saved payload, occurrence time, and event ID
-stay unchanged. This is at-least-once delivery. Published rows are currently
+stay unchanged. This is at-least-once delivery, with no strict delivery order or
+maximum delivery delay. Published rows are currently
 retained; there is no automatic cleanup or historical journal backfill.
 
 ## Configuration and checks
