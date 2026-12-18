@@ -933,7 +933,7 @@ components:
         Repeating a request with the same key and the same body returns the same
         response. The same key with a different body returns 409
         IDEMPOTENCY_KEY_REUSED.
-      schema: { type: string, maxLength: 128 }
+      schema: { type: string, minLength: 1, maxLength: 128 }
     CorrelationId:
       name: X-Correlation-ID
       in: header
@@ -1015,7 +1015,8 @@ components:
       description: |
         Conflict with the current state (CONFLICT, IDEMPOTENCY_KEY_REUSED,
         HOLD_ALREADY_CAPTURED, HOLD_NOT_ACTIVE, HOLD_EXPIRED,
-        ENTRY_ALREADY_REVERSED, ENTRY_NOT_REVERSIBLE).
+        ENTRY_ALREADY_REVERSED, ENTRY_NOT_REVERSIBLE,
+        APPROVAL_REJECTED, APPROVAL_ALREADY_USED).
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/ProblemDetails' }
@@ -1081,6 +1082,8 @@ components:
         - CURRENCY_MISMATCH
         - ENTRY_ALREADY_REVERSED
         - ENTRY_NOT_REVERSIBLE
+        - APPROVAL_REJECTED
+        - APPROVAL_ALREADY_USED
         - INVALID_DATE_RANGE
         - INTERNAL_ERROR
     ProblemDetails:
