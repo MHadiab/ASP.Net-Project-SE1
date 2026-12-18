@@ -20,7 +20,17 @@ public sealed class ReversalApprovalService(AppDbContext db, IApprovalClient app
     public async Task PrepareAsync(Guid entryId, ReverseEntryRequest request, string? key,
         string initiatedBy, string correlationId, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(key) || key.Length > 128 || string.IsNullOrWhiteSpace(request.Reason)
+        if (string.IsNullOrWhiteSpace(key) || key.Length > 128)
+            throw new AppException("ERROR_VALIDATION", 400, "Idempotency-Key is required (maximum 128 characters)");
+
+        var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { entryId, request }, Json)));
+        var existingHash = await db.Database.SqlQuery<string>($"""
+            SELECT request_hash AS "Value" FROM reversal_approval_operations WHERE idempotency_key = {key}
+            """).SingleOrDefaultAsync(ct);
+        if (existingHash is not null && existingHash != hash)
+            throw new AppException("IDEMPOTENCY_KEY_REUSED", 409, "Idempotency key reused with a different request");
+
+        if (string.IsNullOrWhiteSpace(request.Reason)
             || request.Reason.Length > 300 || string.IsNullOrWhiteSpace(request.CaseId) || request.CaseId.Length > 128
             || string.IsNullOrWhiteSpace(request.ApprovalId) || request.ApprovalId.Length > 128
             || request.ApprovalId.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not '-' and not '_')
@@ -34,7 +44,6 @@ public sealed class ReversalApprovalService(AppDbContext db, IApprovalClient app
             throw new AppException("ERROR_VALIDATION", 400, "Amount must match the full original journal amount");
 
         var requestJson = JsonSerializer.Serialize(request, Json);
-        var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { entryId, request }, Json)));
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO reversal_approval_operations
                 (idempotency_key, approval_id, entry_id, request_hash, request_json, initiated_by, correlation_id, created_at)

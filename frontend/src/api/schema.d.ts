@@ -524,7 +524,7 @@ export interface components {
          * @description Base codes from the shared standard plus S2-specific codes.
          * @enum {string}
          */
-        ErrorCode: "ERROR_VALIDATION" | "NOT_FOUND" | "CONFLICT" | "IDEMPOTENCY_KEY_REUSED" | "SERVICE_UNAVAILABLE" | "UPSTREAM_TIMEOUT" | "INSUFFICIENT_FUNDS" | "ACCOUNT_BLOCKED" | "HOLD_ALREADY_CAPTURED" | "HOLD_NOT_ACTIVE" | "HOLD_EXPIRED" | "UNBALANCED_ENTRY" | "CURRENCY_MISMATCH" | "ENTRY_ALREADY_REVERSED" | "ENTRY_NOT_REVERSIBLE" | "INVALID_DATE_RANGE" | "INTERNAL_ERROR";
+        ErrorCode: "ERROR_VALIDATION" | "NOT_FOUND" | "CONFLICT" | "IDEMPOTENCY_KEY_REUSED" | "SERVICE_UNAVAILABLE" | "UPSTREAM_TIMEOUT" | "INSUFFICIENT_FUNDS" | "ACCOUNT_BLOCKED" | "HOLD_ALREADY_CAPTURED" | "HOLD_NOT_ACTIVE" | "HOLD_EXPIRED" | "UNBALANCED_ENTRY" | "CURRENCY_MISMATCH" | "ENTRY_ALREADY_REVERSED" | "ENTRY_NOT_REVERSIBLE" | "APPROVAL_REJECTED" | "APPROVAL_ALREADY_USED" | "INVALID_DATE_RANGE" | "INTERNAL_ERROR";
         /** @description RFC 9457 problem details with an extra `code` field. */
         ProblemDetails: {
             /** Format: uri */
@@ -895,7 +895,8 @@ export interface components {
         /**
          * @description Conflict with the current state (CONFLICT, IDEMPOTENCY_KEY_REUSED,
          *     HOLD_ALREADY_CAPTURED, HOLD_NOT_ACTIVE, HOLD_EXPIRED,
-         *     ENTRY_ALREADY_REVERSED, ENTRY_NOT_REVERSIBLE).
+         *     ENTRY_ALREADY_REVERSED, ENTRY_NOT_REVERSIBLE,
+         *     APPROVAL_REJECTED, APPROVAL_ALREADY_USED).
          */
         Conflict: {
             headers: {
