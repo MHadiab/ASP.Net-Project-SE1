@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using System.Security.Claims;
 
 namespace Ledger_and_Inventory_Service.Security;
 
@@ -52,7 +53,8 @@ public static class ServiceAuthentication
                 .RequireAssertion(context => Disabled() || context.User.Identity?.IsAuthenticated == true).Build();
             foreach (var scope in ServicePermissions.All)
                 options.AddPolicy(scope, policy => policy.AddAuthenticationSchemes("ServiceToken")
-                    .RequireAssertion(context => Disabled() || context.User.HasClaim("scope", scope)));
+                    .RequireAssertion(context => Disabled() || context.User.HasClaim("scope", scope)
+                        && (scope != ServicePermissions.Reverse || context.User.HasClaim(ClaimTypes.NameIdentifier, "S6"))));
         });
         return services;
     }

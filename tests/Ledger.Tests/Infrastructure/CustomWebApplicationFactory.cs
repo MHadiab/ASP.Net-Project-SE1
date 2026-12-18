@@ -1,4 +1,5 @@
 ﻿using Ledger_and_Inventory_Service.Data;
+using Ledger_and_Inventory_Service.Services;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -11,6 +12,7 @@ namespace Ledger.Tests.Infrastructure;
 public class CustomWebApplicationFactory : WebApplicationFactory<Program>
 {
     private readonly string _connectionString;
+    public FakeApprovalClient Approvals { get; } = new();
 
     public CustomWebApplicationFactory(string connectionString)
     {
@@ -39,6 +41,8 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
 
             services.AddDbContext<AppDbContext>(options =>
                 options.UseNpgsql(_connectionString));
+            services.RemoveAll<IApprovalClient>();
+            services.AddSingleton<IApprovalClient>(Approvals);
         });
     }
 }

@@ -294,9 +294,36 @@ export interface paths {
          *     Reversal is allowed even when an account is blocked. Only full reversals
          *     are supported. Same key/body replays the same 201 and entry_id for at least
          *     24 hours; changed body returns 409 IDEMPOTENCY_KEY_REUSED. A different key
-         *     cannot reverse the original again. Requires ledger.reverse permission.
+         *     cannot reverse the original again. Requires S6 identity and ledger.reverse.
+         *     The case_id, approval_id, entry_id and full amount are mandatory. S2 consumes
+         *     the S6 approval using the same idempotency key before committing. If S6 is
+         *     unavailable the financial transaction rolls back; retry with the same key
+         *     and body. Pending attempts remain available for reconciliation.
          */
         post: operations["reverseJournalEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reversal-approvals/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List reversal attempts for reconciliation
+         * @description S6 with ledger.reverse can list up to 100 uncompleted attempts, ordered by
+         *     creation time and key. Pending includes attempts rejected before consumption
+         *     as well as uncertain consumption; it does not prove the S6 state. Use the
+         *     original key and request body to retry and reconcile with S6.
+         */
+        get: operations["listPendingReversalApprovals"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -689,8 +716,23 @@ export interface components {
         };
         ReverseEntryRequest: {
             reason: string;
-            /** @description Reconciliation case id from S6 (optional). */
-            case_id?: string | null;
+            case_id: string;
+            approval_id: string;
+            /** Format: uuid */
+            entry_id: string;
+            amount: components["schemas"]["Money"];
+        };
+        PendingReversalApproval: {
+            idempotency_key: string;
+            approval_id: string;
+            /** Format: uuid */
+            entry_id: string;
+            /** @description Request body serialized as JSON. */
+            request_json: string;
+            initiated_by: string;
+            correlation_id: string;
+            /** Format: date-time */
+            created_at: string;
         };
         TransferOperationResponse: {
             /** Format: uuid */
@@ -1500,7 +1542,13 @@ export interface operations {
                 /**
                  * @example {
                  *       "reason": "Interbank batch rejected after capture",
-                 *       "case_id": null
+                 *       "case_id": "case-123",
+                 *       "approval_id": "approval-123",
+                 *       "entry_id": "0192a7d0-0000-7000-8000-000000000001",
+                 *       "amount": {
+                 *         "amount": 2500000,
+                 *         "currency": "IRR"
+                 *       }
                  *     }
                  */
                 "application/json": components["schemas"]["ReverseEntryRequest"];
@@ -1523,6 +1571,32 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listPendingReversalApprovals: {
+        parameters: {
+            query?: {
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending attempts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingReversalApproval"][];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };

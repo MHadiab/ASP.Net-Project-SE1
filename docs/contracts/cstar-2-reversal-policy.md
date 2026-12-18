@@ -1,7 +1,7 @@
 # CSTAR-2: reversal policy and first three subtasks
 
 S2 implementation review: December 14, 2026. Applies to the existing full-reversal
-flow in the S2/S3 version 2.0.0 contract. This is an S2 implementation baseline,
+flow in the S2 contract. This is an S2 implementation baseline,
 not evidence of joint S3/S6 approval or deployment.
 
 ## Policy
@@ -24,7 +24,7 @@ A reversal preserves currency, reference_type, reference_id and hold_id. Each
 original line has a matching line with the same account/amount and the opposite
 direction, including repeated accounts and repeated identical lines. It receives
 new journal/line IDs and posting time. Original journal IDs, timestamps, amounts,
-directions and balance_after stay immutable. Reason and optional case_id are
+directions and balance_after stay immutable. Reason and case_id are
 persisted on the new entry. Reversal credits run before debits so intermediate
 line order does not reject an otherwise valid net-zero account reversal.
 
@@ -32,17 +32,13 @@ Successful posting creates the EntryPosted outbox row atomically. A failed or
 rolled-back reversal creates no committed event. Event delivery can be delayed,
 duplicated or reordered; this policy does not add a delivery-order guarantee.
 
-## Human approval: explicitly open
+## Human approval
 
-The owner confirmed that S3/S6 and S2 have **not yet agreed** on the human-approval
-boundary. Do not infer approval from a Bearer token, reason, case_id or correlation
-ID. The current endpoint verifies service permissions, not a human decision.
-
-Before enabling the story's human-approved workflow, teams must agree who owns
-the approval, what approval evidence S2 validates, its association with entry ID,
-amount and requester, and replay/revocation/audit behavior. Implementation of
-that boundary belongs to the approval/audit subtask and remains open. No UI or
-approval protocol is invented in these first three subtasks.
+S6 owns the human decision and calls S2 directly. S2 consumes the approval from S6
+before the reversal commits, checks the returned evidence and records the audit
+identity. The approval ID is unique in S2; a service token or case ID alone is not
+human approval. The contract and recovery procedure are in `s2-s3-v2.md` version 3.
+Interoperability with the deployed S6 service still requires a joint test.
 
 ## Domain and database verification
 
@@ -78,7 +74,7 @@ retry with the same key succeeds once the failure is removed.
 
 | Planned subtask | Status of this change |
 | --- | --- |
-| 1: Policy and acceptance criteria | S2 policy documented; S3/S6 human-approval agreement explicitly remains open |
+| 1: Policy and acceptance criteria | S2 policy documented; S6 owns approval and joint testing remains outstanding |
 | 2: Domain, metadata and constraints | Existing schema reviewed; exact inverse/reference validation strengthened; migration and database uniqueness tests added |
 | 3: Atomic posting and concurrency | Shared original lock enforced at posting layer; rollback/race/runtime-role and reserved-fund tests added |
 
@@ -89,8 +85,8 @@ JournalImmutabilityTests and PostingServiceTests. Run with Docker Desktop active
 dotnet test .\tests\Ledger.Tests\Ledger.Tests.csproj
 ```
 
-Jira statuses are not changed automatically. Subtask 1 cannot be called fully
-accepted while its agreed approval-boundary criterion remains unresolved.
+Jira statuses are not changed automatically; team acceptance and deployment are
+separate from this implementation.
 
 Validation on December 14, 2026: all **189 tests passed**, with no failures or
 skipped tests, including 13 new reversal/migration cases. The local result is

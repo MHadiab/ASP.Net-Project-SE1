@@ -3,10 +3,11 @@
 Ledger and balance service built with ASP.NET Core, EF Core, and PostgreSQL.
 This guide covers local setup and testing of the Session 4 ring endpoint by team S4.
 
-The implemented S2/S3 payment contract is [version 2.0.0](docs/contracts/s2-s3-v2.md).
+The current S2 payment contract is [version 3.0.0](docs/contracts/s2-s3-v2.md).
 It covers service authentication, Hold/Capture/Release/Reverse, inquiry and recovery.
-Docker requires `S3_SERVICE_TOKEN_SHA256` in `.env`; follow that document to issue
-the token before starting `ledger`. Authentication is disabled in the local
+Docker requires valid `S1_SERVICE_TOKEN_SHA256`, `S3_SERVICE_TOKEN_SHA256`,
+`S4_SERVICE_TOKEN_SHA256`, and `S6_SERVICE_TOKEN_SHA256` in `.env`; follow that
+document to issue separate service tokens before starting `ledger`. Authentication is disabled in the local
 Development profile. Do not expose that profile to other machines.
 
 ## Prerequisites

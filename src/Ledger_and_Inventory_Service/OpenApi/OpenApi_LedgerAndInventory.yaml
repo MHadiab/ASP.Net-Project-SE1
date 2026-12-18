@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: LabBank S2 - Balance & Ledger Service
-  version: 2.0.0
+  version: 3.0.0
   description: |
     API of the S2 service (LDG2-S): the system of record for money in LabBank.
 
@@ -17,7 +17,8 @@ info:
     * `GET /health` and `GET /ready` are at the root (GEN-10).
 
     Business endpoints require Authorization: Bearer <opaque-service-token>.
-    S3 receives ledger.read, ledger.holds and ledger.reverse permissions.
+    S3 receives ledger.read and ledger.holds permissions. S6 performs approved reversals
+    with ledger.reverse; S2 consumes approval from S6 before committing a reversal.
     Manual posting requires ledger.post; account provisioning requires ledger.accounts.
     GET Hold requires ledger.holds; other implemented reads require ledger.read.
     Missing/invalid/expired tokens return 401 UNAUTHORIZED; missing permissions return
@@ -567,7 +568,11 @@ paths:
         Reversal is allowed even when an account is blocked. Only full reversals
         are supported. Same key/body replays the same 201 and entry_id for at least
         24 hours; changed body returns 409 IDEMPOTENCY_KEY_REUSED. A different key
-        cannot reverse the original again. Requires ledger.reverse permission.
+        cannot reverse the original again. Requires S6 identity and ledger.reverse.
+        The case_id, approval_id, entry_id and full amount are mandatory. S2 consumes
+        the S6 approval using the same idempotency key before committing. If S6 is
+        unavailable the financial transaction rolls back; retry with the same key
+        and body. Pending attempts remain available for reconciliation.
       parameters:
         - $ref: '#/components/parameters/EntryId'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -580,7 +585,10 @@ paths:
               $ref: '#/components/schemas/ReverseEntryRequest'
             example:
               reason: Interbank batch rejected after capture
-              case_id: null
+              case_id: case-123
+              approval_id: approval-123
+              entry_id: 0192a7d0-0000-7000-8000-000000000001
+              amount: { amount: 2500000, currency: IRR }
       responses:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -597,6 +605,34 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /api/v1/reversal-approvals/pending:
+    get:
+      tags: [Journal]
+      operationId: listPendingReversalApprovals
+      summary: List reversal attempts for reconciliation
+      description: |
+        S6 with ledger.reverse can list up to 100 uncompleted attempts, ordered by
+        creation time and key. Pending includes attempts rejected before consumption
+        as well as uncertain consumption; it does not prove the S6 state. Use the
+        original key and request body to retry and reconcile with S6.
+      parameters:
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Pending attempts.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PendingReversalApproval' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # --------------------------------------------------------- Ring endpoint
@@ -1292,13 +1328,24 @@ components:
           items: { $ref: '#/components/schemas/JournalLineResponse' }
     ReverseEntryRequest:
       type: object
-      required: [reason]
+      required: [reason, case_id, approval_id, entry_id, amount]
       properties:
         reason: { type: string, minLength: 1, maxLength: 300 }
-        case_id:
-          type: [string, 'null']
-          maxLength: 128
-          description: Reconciliation case id from S6 (optional).
+        case_id: { type: string, minLength: 1, maxLength: 128 }
+        approval_id: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' }
+        entry_id: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Money' }
+    PendingReversalApproval:
+      type: object
+      required: [idempotency_key, approval_id, entry_id, request_json, initiated_by, correlation_id, created_at]
+      properties:
+        idempotency_key: { type: string }
+        approval_id: { type: string }
+        entry_id: { type: string, format: uuid }
+        request_json: { type: string, description: Request body serialized as JSON. }
+        initiated_by: { type: string }
+        correlation_id: { type: string }
+        created_at: { type: string, format: date-time }
     TransferOperationResponse:
       type: object
       required: [transfer_id, observed_at, state, hold, capture, reversal]
