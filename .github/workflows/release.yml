@@ -41,6 +41,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and Push
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -48,3 +49,10 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+      - name: Show image reference for the platform repo
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/labbank-ledger"
+          {
+            echo "### Image"
+            echo "LEDGER_IMAGE=${IMAGE}:TAG@${{ steps.build.outputs.digest }}"
+          } >> "$GITHUB_STEP_SUMMARY"
