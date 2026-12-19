@@ -1,5 +1,6 @@
 using LedgerDashboard.Components;
 using LedgerDashboard.Services;
+using System.Net.Http.Headers;
 
 var builder = WebApplication.CreateBuilder(args);
 if (!builder.Environment.IsDevelopment())
@@ -9,6 +10,9 @@ builder.Services.AddHttpClient<LedgerClient>(client =>
 {
     client.BaseAddress = new Uri(builder.Configuration["Ledger:BaseUrl"] ?? "http://localhost:8082");
     client.Timeout = TimeSpan.FromSeconds(15);
+    var token = builder.Configuration["Ledger:ServiceToken"];
+    if (!string.IsNullOrWhiteSpace(token))
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 });
 var app = builder.Build();
 app.UseStaticFiles();

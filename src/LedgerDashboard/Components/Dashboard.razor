@@ -47,7 +47,8 @@
             else if (section == "holds")
             {
                 <div class="panel"><div class="panel-title"><div><h2>رزروهای موجودی</h2><p>فهرست یا یک رزرو مشخص را با شناسه جست‌وجو کنید.</p></div><span class="panel-symbol">◷</span></div><div class="form-row"><label>شناسه رزرو <input dir="ltr" @bind="holdId" @bind:event="oninput" placeholder="اختیاری؛ UUID رزرو" /></label><button class="button primary" @onclick="LoadHolds" disabled="@busy">جست‌وجو</button></div></div>
-                <ResultView Result="holdsResult" /><button class="button secondary pagination" @onclick="NextHolds" disabled="@(busy || !HasCursor(holdsResult) || !string.IsNullOrWhiteSpace(holdId))">صفحه بعد</button>
+                <div class="panel"><div class="form-row"><label>شناسه حساب <input dir="ltr" @bind="holdAccountId" placeholder="UUID اختیاری" /></label><label>شناسه انتقال <input dir="ltr" @bind="holdTransferId" placeholder="UUID اختیاری" /></label><label>وضعیت <select @bind="holdStatus"><option value="">همه</option><option value="ACTIVE">فعال</option><option value="CAPTURED">ثبت‌شده</option><option value="RELEASED">آزادشده</option><option value="EXPIRED">منقضی‌شده</option></select></label><label>تعداد در صفحه <input type="number" min="1" max="200" @bind="holdLimit" /></label><button class="button primary" @onclick="FilterHolds" disabled="@busy">اعمال فیلتر</button></div></div>
+                <ResultView Result="holdsResult" /><button class="button secondary pagination" @onclick="NextHolds" disabled="@(busy || !HasCursor(holdsResult) || !holdsListLoaded)">صفحه بعد</button>
                 <MutationPanel />
             }
             else if (section == "reports")
@@ -68,6 +69,9 @@
     private readonly NavItem[] Navigation = [new("overview", "نمای کلی", "◫", "نمایی از وضعیت سرویس و دسترسی‌های پرکاربرد"), new("account", "حساب‌ها و گردش", "▤", "بررسی اطلاعات، مانده و گردش حساب"), new("journal", "اسناد دفترکل", "▧", "جست‌وجو و بررسی اسناد حسابداری"), new("holds", "رزرو موجودی", "◷", "بررسی و مدیریت رزروهای انتقال"), new("reports", "گزارش‌ها", "▥", "مشاهده تراز آزمایشی دفترکل"), new("inquiry", "پیگیری عملیات", "⌕", "بازیابی نتیجه عملیات با شناسه یا کلید")];
     private string section = "overview", accountId = "", loadedAccountId = "", entryId = "", holdId = "", reportDate = "", transferId = "", inquiryKey = "", operation = "HOLD", statementFrom = "", statementTo = "", statementPath = "";
     private bool ready, busy, checking;
+    private string holdAccountId = "", holdTransferId = "", holdStatus = "", holdsPath = "";
+    private int holdLimit = 20;
+    private bool holdsListLoaded;
     private LedgerResult? overviewJournal, accountResult, balanceResult, entriesResult, statementResult, journalResult, holdsResult, reportResult, inquiryResult;
     private string CurrentTitle => Navigation.First(item => item.Key == section).Label;
     private string CurrentDescription => Navigation.First(item => item.Key == section).Description;
@@ -84,8 +88,21 @@
     private async Task NextStatement() { if (!HasCursor(statementResult)) return; busy = true; statementResult = await Api.Get($"{statementPath}&cursor={Escape(statementResult!.Data!["next_cursor"]!.ToString())}"); busy = false; }
     private async Task LoadJournal() { busy = true; journalResult = await Api.Get(string.IsNullOrWhiteSpace(entryId) ? "api/v1/journal-entries?limit=20" : $"api/v1/journal-entries/{Escape(entryId)}"); busy = false; }
     private async Task NextJournal() { if (!HasCursor(journalResult)) return; busy = true; journalResult = await Api.Get($"api/v1/journal-entries?limit=20&cursor={Escape(journalResult!.Data!["next_cursor"]!.ToString())}"); busy = false; }
-    private async Task LoadHolds() { busy = true; holdsResult = await Api.Get(string.IsNullOrWhiteSpace(holdId) ? "api/v1/holds?limit=20" : $"api/v1/holds/{Escape(holdId)}"); busy = false; }
-    private async Task NextHolds() { if (!HasCursor(holdsResult)) return; busy = true; holdsResult = await Api.Get($"api/v1/holds?limit=20&cursor={Escape(holdsResult!.Data!["next_cursor"]!.ToString())}"); busy = false; }
+    private async Task FilterHolds() { holdId = ""; await LoadHolds(); }
+    private async Task LoadHolds()
+    {
+        holdsListLoaded = false;
+        if (!string.IsNullOrWhiteSpace(holdId))
+        {
+            if (!ValidId(holdId)) { holdsResult = InvalidId(); return; }
+            busy = true; holdsResult = await Api.Get($"api/v1/holds/{Escape(holdId)}"); busy = false; return;
+        }
+        if ((!string.IsNullOrWhiteSpace(holdAccountId) && !ValidId(holdAccountId)) || (!string.IsNullOrWhiteSpace(holdTransferId) && !ValidId(holdTransferId))) { holdsResult = InvalidId(); return; }
+        if (holdLimit is < 1 or > 200) { holdsResult = new(false, 400, null, "تعداد در صفحه باید بین ۱ و ۲۰۰ باشد.", null); return; }
+        holdsPath = HoldSearch.ListPath(holdLimit, holdAccountId, holdTransferId, holdStatus);
+        busy = true; holdsResult = await Api.Get(holdsPath); holdsListLoaded = true; busy = false;
+    }
+    private async Task NextHolds() { if (!holdsListLoaded || !HasCursor(holdsResult)) return; busy = true; holdsResult = await Api.Get(HoldSearch.NextPage(holdsPath, holdsResult!.Data!["next_cursor"]!.ToString())); busy = false; }
     private async Task LoadReport() { busy = true; reportResult = await Api.Get("api/v1/reports/trial-balance" + (string.IsNullOrEmpty(reportDate) ? "" : $"?as_of_date={Escape(reportDate)}")); busy = false; }
     private async Task LoadTransfer() { busy = true; inquiryResult = await Api.Get($"api/v1/transfers/{Escape(transferId)}/operations"); busy = false; }
     private async Task LoadOperation() { busy = true; inquiryResult = await Api.Get($"api/v1/operations?operation={Escape(operation)}&idempotency_key={Escape(inquiryKey)}"); busy = false; }
