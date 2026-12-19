@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Ledger_and_Inventory_Service.Security;
 
@@ -30,9 +32,30 @@ public static class ServicePermissions
 
 public static class ServiceAuthentication
 {
+    public const string S3TokenKey = "S3_TO_S2_SERVICE_TOKEN";
+
+    public static void ApplyS3Token(ServiceAuthOptions options, string? rawToken)
+    {
+        if (string.IsNullOrWhiteSpace(rawToken)) return;
+        var token = rawToken.Trim();
+        if (token.Length is < 32 or > 512 || token.Any(char.IsWhiteSpace))
+            throw new InvalidOperationException(
+                $"{S3TokenKey} must be 32-512 characters long and contain no whitespace.");
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
+        var s3 = options.Clients.FirstOrDefault(client => client.ClientId == "S3");
+        if (s3 is null)
+            options.Clients.Add(new ServiceClient
+            {
+                ClientId = "S3", TokenSha256 = hash,
+                Scopes = [ServicePermissions.Read, ServicePermissions.Holds]
+            });
+        else
+            s3.TokenSha256 = hash;
+    }
     public static IServiceCollection AddServiceAuthentication(this IServiceCollection services,
         IConfiguration configuration, IHostEnvironment environment)
     {
+        services.PostConfigure<ServiceAuthOptions>(options => ApplyS3Token(options, configuration[S3TokenKey]));
         services.AddOptions<ServiceAuthOptions>().Bind(configuration.GetSection("ServiceAuth"))
             .Validate(options => options.Enabled || environment.IsDevelopment() || environment.IsEnvironment("Testing"),
                 "Service authentication can only be disabled in Development or Testing.")

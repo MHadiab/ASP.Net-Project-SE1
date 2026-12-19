@@ -20,6 +20,7 @@
       # S3: هماهنگ‌ساز پرداخت
       ServiceAuth__Clients__0__ClientId: S3
       ServiceAuth__Clients__0__TokenSha256: ${S3_SERVICE_TOKEN_SHA256:-}
+      S3_TO_S2_SERVICE_TOKEN: ${S3_TO_S2_SERVICE_TOKEN:-}
       ServiceAuth__Clients__0__Scopes__0: ledger.read
       ServiceAuth__Clients__0__Scopes__1: ledger.holds
       # S1: مدیریت مشتری و حساب (ساخت حساب، permission، خواندن موجودی و صورتحساب

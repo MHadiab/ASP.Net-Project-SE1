@@ -165,7 +165,11 @@ builder.Services.AddCors(options =>
 
 
 var app = builder.Build();
-
+// Create/upgrade the schema before anything else touches the database.
+if (app.Configuration.GetValue("Database:MigrateOnStartup", true))
+{
+    await DatabaseMigrator.MigrateAsync(app.Services, app.Logger);
+}
 if (app.Configuration.GetValue<bool>("SeedDemo"))
 {
     if (!app.Environment.IsDevelopment())
