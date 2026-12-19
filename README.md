@@ -18,6 +18,10 @@ Development profile. Do not expose that profile to other machines.
 
 The commands below use PowerShell and run from the repository root unless stated otherwise.
 
+The local Blazor operator dashboard and its startup instructions are in
+[`src/LedgerDashboard`](src/LedgerDashboard/README.md). It requires the backend
+running separately and is intended for development, not production use.
+
 ## Database Setup
 
 On the first run, if you do not already have a `.env` file:
