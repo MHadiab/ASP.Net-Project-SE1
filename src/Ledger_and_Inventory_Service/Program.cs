@@ -82,6 +82,7 @@ builder.Services.AddScoped<ReverseService>();
 builder.Services.AddScoped<ReversalApprovalService>();
 builder.Services.AddHttpClient<IApprovalClient, ApprovalClient>();
 builder.Services.AddScoped<OperationInquiryService>();
+builder.Services.AddScoped<IHoldQueryService, HoldQueryService>();
 builder.Services.AddOptions<OutboxOptions>()
     .Bind(builder.Configuration.GetSection("Outbox"))
     .Configure(options =>
