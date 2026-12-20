@@ -1,0 +1,110 @@
+@page "/"
+@inject LedgerClient Api
+@implements IDisposable
+
+<PageTitle>داشبورد دفترکل | LabBank</PageTitle>
+<div class="shell">
+    <aside class="sidebar">
+        <div class="brand"><span class="brand-icon">L</span><div><strong>LabBank</strong><small>LEDGER OPERATIONS</small></div></div>
+        <div class="side-label">فضای کاری</div>
+        <nav aria-label="ناوبری اصلی">
+            @foreach (var item in Navigation)
+            {
+                <button class="nav-item @(section == item.Key ? "active" : "")" @onclick="() => Select(item.Key)"><span>@item.Icon</span>@item.Label</button>
+            }
+        </nav>
+        <div class="sidebar-footer"><span class="status-dot @(ready ? "online" : "")"></span><div><strong>@(ready ? "سرویس آماده است" : "اتصال بررسی شود")</strong><small>Ledger service · S2</small></div></div>
+    </aside>
+    <main class="main">
+        <header class="topbar"><div class="breadcrumbs">فضای عملیاتی <span>/</span> @CurrentTitle</div><div class="top-actions"><span class="environment">محیط توسعه</span><span class="avatar">LB</span></div></header>
+        <div class="content">
+            <div class="page-heading"><div><div class="eyebrow">LABBANK / LEDGER</div><h1>@CurrentTitle</h1><p>@CurrentDescription</p></div><button class="button secondary" @onclick="RefreshStatus" disabled="@checking">↻ &nbsp; بررسی اتصال</button></div>
+            @if (section == "overview")
+            {
+                <div class="intro-banner"><div><div class="eyebrow light">مرکز عملیات دفترکل</div><h2>همه‌چیز در یک نگاه</h2><p>وضعیت سرویس و گردش‌های اخیر را بررسی کنید و با شناسه‌های معتبر به جزئیات برسید.</p><button class="button white" @onclick='() => Select("journal")'>مشاهده اسناد <span>←</span></button></div><div class="banner-art"><span>▥</span><i></i></div></div>
+                <div class="stats"><div class="stat"><span class="stat-icon teal">◈</span><div><small>وضعیت دفترکل</small><strong>@(ready ? "آماده پاسخ‌گویی" : "در دسترس نیست")</strong><em>بررسی از مسیر /ready</em></div></div><div class="stat"><span class="stat-icon blue">⇄</span><div><small>مبنای اطلاعات</small><strong>داده‌های واقعی</strong><em>متصل به سرویس Ledger</em></div></div><div class="stat"><span class="stat-icon amber">﷼</span><div><small>واحد پولی</small><strong>ریال ایران</strong><em>مبالغ صحیح و بدون اعشار</em></div></div></div>
+                <div class="section-heading"><div><h2>دسترسی سریع</h2><p>یک عملیات برای شروع انتخاب کنید.</p></div></div>
+                <div class="quick-grid"><button class="quick" @onclick='() => Select("account")'><span class="quick-icon">▤</span><strong>بررسی حساب</strong><small>اطلاعات، موجودی و گردش حساب</small><b>←</b></button><button class="quick" @onclick='() => Select("holds")'><span class="quick-icon">◷</span><strong>مدیریت رزروها</strong><small>جست‌وجو و عملیات روی Hold</small><b>←</b></button><button class="quick" @onclick='() => Select("reports")'><span class="quick-icon">▥</span><strong>تراز آزمایشی</strong><small>مشاهده وضعیت بدهکار و بستانکار</small><b>←</b></button></div>
+                <div class="section-heading"><div><h2>آخرین اسناد</h2><p>اسناد ثبت‌شده در دفترکل، به ترتیب پاسخ سرویس</p></div><button class="link-button" @onclick='() => Select("journal")'>مشاهده همه ←</button></div>
+                <ResultView Result="overviewJournal" />
+            }
+            else if (section == "account")
+            {
+                <div class="panel"><div class="panel-title"><div><h2>جست‌وجوی حساب</h2><p>شناسه مشترک حساب با سرویس S1 را وارد کنید.</p></div><span class="panel-symbol">▤</span></div><div class="form-row"><label>شناسه حساب <input dir="ltr" @bind="accountId" @bind:event="oninput" placeholder="00000000-0000-0000-0000-000000000000" /></label><button class="button primary" @onclick="LoadAccount" disabled="@busy">بررسی حساب</button></div></div>
+                @if (accountResult is not null) { <div class="section-heading"><div><h2>اطلاعات حساب</h2></div></div><ResultView Result="accountResult" /> }
+                @if (balanceResult is not null) { <div class="section-heading"><div><h2>موجودی</h2></div></div><ResultView Result="balanceResult" /> }
+                @if (entriesResult is not null) { <div class="section-heading"><div><h2>گردش حساب</h2></div></div><ResultView Result="entriesResult" /> <button class="button secondary" @onclick="NextAccountEntries" disabled="@(busy || !HasCursor(entriesResult))">صفحه بعد</button> }
+                <div class="panel"><div class="panel-title"><div><h2>صورتحساب دوره‌ای</h2><p>تاریخ‌ها به میلادی هستند؛ تاریخ بدون ساعت بر اساس روز تهران تفسیر می‌شود.</p></div></div><div class="form-row"><label>از تاریخ <input dir="ltr" placeholder="YYYY-MM-DD" @bind="statementFrom" @bind:event="oninput" /></label><label>تا تاریخ <input dir="ltr" placeholder="YYYY-MM-DD" @bind="statementTo" @bind:event="oninput" /></label><button class="button primary" @onclick="LoadStatement" disabled="@busy">دریافت صورتحساب</button></div></div>
+                <ResultView Result="statementResult" />
+                @if (statementResult is not null) { <button class="button secondary" @onclick="NextStatement" disabled="@(busy || !HasCursor(statementResult))">صفحه بعد</button> }
+            }
+            else if (section == "journal")
+            {
+                <div class="panel"><div class="panel-title"><div><h2>اسناد دفترکل</h2><p>فهرست اسناد یا جزئیات یک سند را مشاهده کنید.</p></div><span class="panel-symbol">▧</span></div><div class="form-row"><label>شناسه سند برای مشاهده جزئیات <input dir="ltr" @bind="entryId" @bind:event="oninput" placeholder="اختیاری؛ UUID سند" /></label><button class="button primary" @onclick="LoadJournal" disabled="@busy">جست‌وجو</button></div></div>
+                <ResultView Result="journalResult" /><button class="button secondary pagination" @onclick="NextJournal" disabled="@(busy || !HasCursor(journalResult) || !string.IsNullOrWhiteSpace(entryId))">صفحه بعد</button>
+                <MutationPanel Mode="POST" />
+            }
+            else if (section == "holds")
+            {
+                <div class="panel"><div class="panel-title"><div><h2>رزروهای موجودی</h2><p>فهرست یا یک رزرو مشخص را با شناسه جست‌وجو کنید.</p></div><span class="panel-symbol">◷</span></div><div class="form-row"><label>شناسه رزرو <input dir="ltr" @bind="holdId" @bind:event="oninput" placeholder="اختیاری؛ UUID رزرو" /></label><button class="button primary" @onclick="LoadHolds" disabled="@busy">جست‌وجو</button></div></div>
+                <div class="panel"><div class="form-row"><label>شناسه حساب <input dir="ltr" @bind="holdAccountId" placeholder="UUID اختیاری" /></label><label>شناسه انتقال <input dir="ltr" @bind="holdTransferId" placeholder="UUID اختیاری" /></label><label>وضعیت <select @bind="holdStatus"><option value="">همه</option><option value="ACTIVE">فعال</option><option value="CAPTURED">ثبت‌شده</option><option value="RELEASED">آزادشده</option><option value="EXPIRED">منقضی‌شده</option></select></label><label>تعداد در صفحه <input type="number" min="1" max="200" @bind="holdLimit" /></label><button class="button primary" @onclick="FilterHolds" disabled="@busy">اعمال فیلتر</button></div></div>
+                <ResultView Result="holdsResult" /><button class="button secondary pagination" @onclick="NextHolds" disabled="@(busy || !HasCursor(holdsResult) || !holdsListLoaded)">صفحه بعد</button>
+                <MutationPanel />
+            }
+            else if (section == "reports")
+            {
+                <div class="panel"><div class="panel-title"><div><h2>تراز آزمایشی</h2><p>تاریخ کسب‌وکار را به میلادی وارد کنید؛ خالی یعنی امروز تهران.</p></div><span class="panel-symbol">▥</span></div><div class="form-row"><label>تاریخ گزارش <input dir="ltr" placeholder="YYYY-MM-DD" @bind="reportDate" @bind:event="oninput" /></label><button class="button primary" @onclick="LoadReport" disabled="@busy">دریافت گزارش</button></div></div><ResultView Result="reportResult" />
+            }
+            else if (section == "inquiry")
+            {
+                <div class="panel"><div class="panel-title"><div><h2>پیگیری عملیات</h2><p>بر اساس شناسه انتقال یا کلید تکرارناپذیری، نتیجه ثبت‌شده را بررسی کنید.</p></div><span class="panel-symbol">⌕</span></div><div class="form-row"><label>شناسه انتقال <input dir="ltr" @bind="transferId" @bind:event="oninput" placeholder="UUID" /></label><button class="button primary" @onclick="LoadTransfer" disabled="@busy">استعلام انتقال</button></div><div class="form-row"><label>نوع عملیات <select @bind="operation"><option>HOLD</option><option>CAPTURE</option><option>RELEASE</option><option>REVERSE</option></select></label><label>Idempotency-Key <input dir="ltr" @bind="inquiryKey" @bind:event="oninput" placeholder="کلید عملیات" /></label><button class="button secondary" @onclick="LoadOperation" disabled="@busy">استعلام کلید</button></div></div><ResultView Result="inquiryResult" />
+            }
+            <footer>LabBank <span>·</span> داشبورد عملیاتی سرویس دفترکل</footer>
+        </div>
+    </main>
+</div>
+
+@code {
+    private record NavItem(string Key, string Label, string Icon, string Description);
+    private readonly NavItem[] Navigation = [new("overview", "نمای کلی", "◫", "نمایی از وضعیت سرویس و دسترسی‌های پرکاربرد"), new("account", "حساب‌ها و گردش", "▤", "بررسی اطلاعات، مانده و گردش حساب"), new("journal", "اسناد دفترکل", "▧", "جست‌وجو و بررسی اسناد حسابداری"), new("holds", "رزرو موجودی", "◷", "بررسی و مدیریت رزروهای انتقال"), new("reports", "گزارش‌ها", "▥", "مشاهده تراز آزمایشی دفترکل"), new("inquiry", "پیگیری عملیات", "⌕", "بازیابی نتیجه عملیات با شناسه یا کلید")];
+    private string section = "overview", accountId = "", loadedAccountId = "", entryId = "", holdId = "", reportDate = "", transferId = "", inquiryKey = "", operation = "HOLD", statementFrom = "", statementTo = "", statementPath = "";
+    private bool ready, busy, checking;
+    private string holdAccountId = "", holdTransferId = "", holdStatus = "", holdsPath = "";
+    private int holdLimit = 20;
+    private bool holdsListLoaded;
+    private LedgerResult? overviewJournal, accountResult, balanceResult, entriesResult, statementResult, journalResult, holdsResult, reportResult, inquiryResult;
+    private string CurrentTitle => Navigation.First(item => item.Key == section).Label;
+    private string CurrentDescription => Navigation.First(item => item.Key == section).Description;
+    protected override async Task OnInitializedAsync() { await RefreshStatus(); overviewJournal = await Api.Get("api/v1/journal-entries?limit=5"); }
+    private async Task RefreshStatus() { checking = true; ready = (await Api.Get("ready")).Success; if (overviewJournal is not null && section == "overview") overviewJournal = await Api.Get("api/v1/journal-entries?limit=5"); checking = false; }
+    private async Task Select(string value) { section = value; if (value == "journal" && journalResult is null) await LoadJournal(); if (value == "holds" && holdsResult is null) await LoadHolds(); if (value == "reports" && reportResult is null) await LoadReport(); }
+    private static string Escape(string value) => Uri.EscapeDataString(value.Trim());
+    private static bool ValidId(string value) => Guid.TryParseExact(value.Trim(), "D", out var parsed) && parsed != Guid.Empty;
+    private static LedgerResult InvalidId() => new(false, 400, null, "شناسه باید یک UUID معتبر و غیرخالی باشد.", null);
+    private static bool HasCursor(LedgerResult? result) => result?.Data?["next_cursor"] is not null && !string.IsNullOrWhiteSpace(result.Data["next_cursor"]?.ToString());
+    private async Task LoadAccount() { if (!ValidId(accountId)) { accountResult = InvalidId(); balanceResult = entriesResult = statementResult = null; return; } busy = true; loadedAccountId = Escape(accountId); var id = loadedAccountId; statementResult = null; accountResult = await Api.Get($"api/v1/ledger-accounts/{id}"); balanceResult = await Api.Get($"api/v1/ledger-accounts/{id}/balance"); entriesResult = await Api.Get($"api/v1/accounts/{id}/entries?limit=20"); busy = false; }
+    private async Task NextAccountEntries() { if (!HasCursor(entriesResult)) return; busy = true; entriesResult = await Api.Get($"api/v1/accounts/{loadedAccountId}/entries?limit=20&cursor={Escape(entriesResult!.Data!["next_cursor"]!.ToString())}"); busy = false; }
+    private async Task LoadStatement() { if (!ValidId(accountId)) { statementResult = InvalidId(); return; } busy = true; statementPath = $"api/v1/ledger-accounts/{Escape(accountId)}/statement?limit=20" + (string.IsNullOrWhiteSpace(statementFrom) ? "" : $"&from={Escape(statementFrom)}") + (string.IsNullOrWhiteSpace(statementTo) ? "" : $"&to={Escape(statementTo)}"); statementResult = await Api.Get(statementPath); busy = false; }
+    private async Task NextStatement() { if (!HasCursor(statementResult)) return; busy = true; statementResult = await Api.Get($"{statementPath}&cursor={Escape(statementResult!.Data!["next_cursor"]!.ToString())}"); busy = false; }
+    private async Task LoadJournal() { busy = true; journalResult = await Api.Get(string.IsNullOrWhiteSpace(entryId) ? "api/v1/journal-entries?limit=20" : $"api/v1/journal-entries/{Escape(entryId)}"); busy = false; }
+    private async Task NextJournal() { if (!HasCursor(journalResult)) return; busy = true; journalResult = await Api.Get($"api/v1/journal-entries?limit=20&cursor={Escape(journalResult!.Data!["next_cursor"]!.ToString())}"); busy = false; }
+    private async Task FilterHolds() { holdId = ""; await LoadHolds(); }
+    private async Task LoadHolds()
+    {
+        holdsListLoaded = false;
+        if (!string.IsNullOrWhiteSpace(holdId))
+        {
+            if (!ValidId(holdId)) { holdsResult = InvalidId(); return; }
+            busy = true; holdsResult = await Api.Get($"api/v1/holds/{Escape(holdId)}"); busy = false; return;
+        }
+        if ((!string.IsNullOrWhiteSpace(holdAccountId) && !ValidId(holdAccountId)) || (!string.IsNullOrWhiteSpace(holdTransferId) && !ValidId(holdTransferId))) { holdsResult = InvalidId(); return; }
+        if (holdLimit is < 1 or > 200) { holdsResult = new(false, 400, null, "تعداد در صفحه باید بین ۱ و ۲۰۰ باشد.", null); return; }
+        holdsPath = HoldSearch.ListPath(holdLimit, holdAccountId, holdTransferId, holdStatus);
+        busy = true; holdsResult = await Api.Get(holdsPath); holdsListLoaded = true; busy = false;
+    }
+    private async Task NextHolds() { if (!holdsListLoaded || !HasCursor(holdsResult)) return; busy = true; holdsResult = await Api.Get(HoldSearch.NextPage(holdsPath, holdsResult!.Data!["next_cursor"]!.ToString())); busy = false; }
+    private async Task LoadReport() { busy = true; reportResult = await Api.Get("api/v1/reports/trial-balance" + (string.IsNullOrEmpty(reportDate) ? "" : $"?as_of_date={Escape(reportDate)}")); busy = false; }
+    private async Task LoadTransfer() { busy = true; inquiryResult = await Api.Get($"api/v1/transfers/{Escape(transferId)}/operations"); busy = false; }
+    private async Task LoadOperation() { busy = true; inquiryResult = await Api.Get($"api/v1/operations?operation={Escape(operation)}&idempotency_key={Escape(inquiryKey)}"); busy = false; }
+    public void Dispose() { }
+}

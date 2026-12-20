@@ -1,0 +1,89 @@
+@inject LedgerClient Api
+@inject IJSRuntime Js
+
+<div class="section-heading"><div><h2>@(Mode == "POST" ? "ثبت مستقیم سند" : "عملیات رزرو")</h2><p>درخواست مالی با کلید ثابت ثبت می‌شود تا تلاش مجدد قابل پیگیری باشد.</p></div></div>
+<div class="panel">
+    @if (!loaded) { <div class="alert warning">@(validation ?? "در حال بررسی درخواست ذخیره‌شده…")</div> }
+    else if (pending is not null)
+    {
+        <div class="alert warning"><strong>@(result?.Success == true ? "پاسخ موفق دریافت شد" : "درخواست ذخیره‌شده نیاز به پیگیری دارد")</strong><span>برای تلاش مجدد، همان بدنه و همان کلید استفاده می‌شود. پیش از پاک‌کردن، نتیجه را بررسی و کلید را ذخیره کنید؛ با بستن این زبانه درخواست ذخیره‌شده پاک می‌شود.</span><small dir="ltr">Idempotency-Key: @pending.Key</small><small dir="ltr">Correlation-ID: @pending.Correlation</small><small dir="ltr">POST @pending.Path</small></div>
+        <ResultView Result="result" />
+        <div class="form-actions"><button class="button primary" @onclick="Send" disabled="@sending">@(sending ? "در حال ارسال…" : "ارسال مجدد همان درخواست")</button><button class="button secondary" @onclick="Clear" disabled="@sending">نتیجه را بررسی کردم؛ پاک‌کردن</button></div>
+    }
+    else
+    {
+        @if (Mode != "POST") { <div class="form-row"><label>عملیات <select @bind="kind"><option value="HOLD">ایجاد رزرو</option><option value="CAPTURE">ثبت انتقال از رزرو</option><option value="RELEASE">آزادسازی رزرو</option></select></label></div> }
+        @if (kind == "POST")
+        {
+            <p>این فرم یک سند متوازن با یک ردیف بدهکار و یک ردیف بستانکار ثبت می‌کند.</p>
+            <div class="form-row"><label>نوع سند <select @bind="entryType"><option value="OPENING_BALANCE">مانده افتتاحیه</option><option value="ADJUSTMENT">تعدیل</option></select></label><label>مبلغ هر طرف (ریال) <input dir="ltr" type="number" min="1" @bind="amount" @bind:event="oninput" /></label></div>
+            <div class="form-row"><label>شناسه حساب بدهکار <input dir="ltr" @bind="accountId" @bind:event="oninput" placeholder="UUID" /></label><label>شناسه حساب بستانکار <input dir="ltr" @bind="destinationId" @bind:event="oninput" placeholder="UUID" /></label></div>
+        }
+        else if (kind == "HOLD")
+        {
+            <div class="form-row"><label>شناسه حساب مبدأ <input dir="ltr" @bind="accountId" @bind:event="oninput" placeholder="UUID" /></label><label>شناسه انتقال <input dir="ltr" @bind="transferId" @bind:event="oninput" placeholder="UUID" /></label></div>
+            <div class="form-row"><label>مبلغ (ریال) <input dir="ltr" type="number" min="1" @bind="amount" @bind:event="oninput" /></label><label>انقضا به ثانیه (اختیاری) <input dir="ltr" type="number" min="1" @bind="expiry" @bind:event="oninput" /></label></div>
+        }
+        else
+        {
+            <div class="form-row"><label>شناسه رزرو <input dir="ltr" @bind="holdId" @bind:event="oninput" placeholder="UUID" /></label>
+            @if (kind == "CAPTURE") { <label>نوع انتقال <select @bind="transferType"><option value="INTERNAL">داخلی</option><option value="EXTERNAL">خارجی</option></select></label> }</div>
+            @if (kind == "CAPTURE" && transferType == "INTERNAL") { <div class="form-row"><label>شناسه حساب مقصد <input dir="ltr" @bind="destinationId" @bind:event="oninput" placeholder="UUID" /></label></div> }
+        }
+        <div class="form-row"><label>@(kind == "RELEASE" ? "دلیل آزادسازی" : "توضیحات") <input @bind="description" @bind:event="oninput" maxlength="200" placeholder="@(kind == "POST" ? "الزامی" : "اختیاری")" /></label></div>
+        @if (validation is not null) { <div class="alert error">@validation</div> }
+        <div class="form-actions"><button class="button primary" @onclick="Prepare" disabled="@sending">ثبت و ارسال درخواست</button></div>
+    }
+</div>
+
+@code {
+    [Parameter] public string Mode { get; set; } = "HOLD";
+    private const string StorageKey = "labbank.dashboard.pending.v1";
+    private record PendingRequest(string Path, string Body, string Key, string Correlation);
+    private PendingRequest? pending;
+    private LedgerResult? result;
+    private bool loaded, sending;
+    private string kind = "HOLD", accountId = "", transferId = "", holdId = "", destinationId = "", transferType = "INTERNAL", entryType = "OPENING_BALANCE", description = "", amount = "", expiry = "";
+    private string? validation;
+    protected override void OnInitialized() => kind = Mode == "POST" ? "POST" : "HOLD";
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try { var stored = await Js.InvokeAsync<string?>("ledgerStorage.get", StorageKey); if (!string.IsNullOrEmpty(stored)) pending = JsonSerializer.Deserialize<PendingRequest>(stored); }
+        catch (Exception exception) when (exception is JSException or JsonException) { validation = "دسترسی به حافظه مرورگر ممکن نیست؛ ارسال درخواست غیرفعال است."; StateHasChanged(); return; }
+        loaded = true; StateHasChanged();
+    }
+    private static bool ValidId(string input) => Guid.TryParseExact(input.Trim(), "D", out var id) && id != Guid.Empty;
+    private async Task Prepare()
+    {
+        if (pending is not null || sending) return;
+        validation = null;
+        if (kind == "POST" && (!ValidId(accountId) || !ValidId(destinationId) || Guid.Parse(accountId) == Guid.Parse(destinationId) || !long.TryParse(amount, out var postingAmount) || postingAmount <= 0 || string.IsNullOrWhiteSpace(description))) { validation = "دو حساب متفاوت، مبلغ صحیح مثبت و توضیحات سند را وارد کنید."; return; }
+        if (kind == "HOLD" && (!ValidId(accountId) || !ValidId(transferId) || !long.TryParse(amount, out var number) || number <= 0 || (!string.IsNullOrWhiteSpace(expiry) && (!int.TryParse(expiry, out var seconds) || seconds <= 0)))) { validation = "شناسه‌های معتبر، مبلغ صحیح مثبت و انقضای معتبر وارد کنید."; return; }
+        if (kind is "CAPTURE" or "RELEASE" && (!ValidId(holdId) || (kind == "CAPTURE" && transferType == "INTERNAL" && !ValidId(destinationId)))) { validation = "شناسه رزرو و حساب مقصد باید UUID معتبر باشند."; return; }
+        var body = kind switch
+        {
+            "POST" => JsonSerializer.Serialize(new { entry_type = entryType, reference_type = "MANUAL", reference_id = (string?)null, description = description.Trim(), currency = "IRR", lines = new[] { new { account_id = accountId.Trim(), direction = "DEBIT", amount = long.Parse(amount) }, new { account_id = destinationId.Trim(), direction = "CREDIT", amount = long.Parse(amount) } } }),
+            "HOLD" => JsonSerializer.Serialize(new { account_id = accountId.Trim(), transfer_id = transferId.Trim(), amount = new { amount = long.Parse(amount), currency = "IRR" }, expires_in_seconds = string.IsNullOrWhiteSpace(expiry) ? (int?)null : int.Parse(expiry), description = string.IsNullOrWhiteSpace(description) ? null : description.Trim() }),
+            "CAPTURE" => JsonSerializer.Serialize(new { transfer_type = transferType, destination_account_id = transferType == "INTERNAL" ? destinationId.Trim() : null, description = string.IsNullOrWhiteSpace(description) ? null : description.Trim() }),
+            _ => JsonSerializer.Serialize(new { reason = string.IsNullOrWhiteSpace(description) ? null : description.Trim() })
+        };
+        var path = kind switch { "POST" => "api/v1/journal-entries", "HOLD" => "api/v1/holds", _ => $"api/v1/holds/{holdId.Trim()}/{kind.ToLowerInvariant()}" };
+        pending = new(path, body, Guid.NewGuid().ToString(), Guid.NewGuid().ToString());
+        sending = true;
+        try { await Js.InvokeVoidAsync("ledgerStorage.set", StorageKey, JsonSerializer.Serialize(pending)); }
+        catch (JSException) { pending = null; sending = false; validation = "ذخیره امن درخواست در مرورگر ممکن نیست؛ درخواست ارسال نشد."; return; }
+        sending = false;
+        await Send();
+    }
+    private async Task Send()
+    {
+        if (pending is null || sending) return;
+        var allowedPath = pending.Path is "api/v1/holds" or "api/v1/journal-entries" || System.Text.RegularExpressions.Regex.IsMatch(pending.Path, @"\Aapi/v1/holds/[0-9a-fA-F-]{36}/(capture|release)\z");
+        if (!allowedPath) { result = new(false, 0, null, "مسیر درخواست ذخیره‌شده معتبر نیست.", pending.Correlation); return; }
+        sending = true;
+        result = await Api.Send(HttpMethod.Post, pending.Path, pending.Body, pending.Key, pending.Correlation);
+        sending = false;
+    }
+    private async Task Clear() { await Js.InvokeVoidAsync("ledgerStorage.remove", StorageKey); pending = null; result = null; }
+}

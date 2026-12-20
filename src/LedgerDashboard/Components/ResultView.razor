@@ -1,0 +1,63 @@
+@if (Result is not null)
+{
+    @if (!Result.Success)
+    {
+        <div class="alert error"><strong>درخواست ناموفق بود</strong><span>@Result.Error</span><small>HTTP @Result.Status · کد: @((Result.Data as JsonObject)?["code"]?.ToString() ?? "—") · شناسه پیگیری: @Result.CorrelationId</small></div>
+    }
+    else if (Result.Data is JsonObject data)
+    {
+        var collection = data["items"] as JsonArray ?? data["accounts"] as JsonArray;
+        @if (collection is not null)
+        {
+            <div class="result-card">
+                @if (data.ContainsKey("total_debit"))
+                {
+                    <div class="report-summary"><div><small>جمع بدهکار</small><strong>@Format(data["total_debit"]) ریال</strong></div><div><small>جمع بستانکار</small><strong>@Format(data["total_credit"]) ریال</strong></div><div><small>تراز</small><strong>@(data["is_balanced"]?.GetValue<bool>() == true ? "برقرار" : "بررسی شود")</strong></div></div>
+                }
+                @if (data.ContainsKey("opening_balance"))
+                {
+                    <div class="report-summary"><div><small>مانده ابتدای دوره</small><strong>@Format(data["opening_balance"])</strong></div><div><small>مانده پایان دوره</small><strong>@Format(data["closing_balance"])</strong></div></div>
+                }
+                @if (collection.Count == 0) { <div class="empty">موردی برای نمایش وجود ندارد.</div> }
+                else
+                {
+                    <div class="table-wrap"><table><thead><tr>@foreach (var column in Columns(collection)) { <th>@Label(column)</th> }</tr></thead><tbody>
+                        @foreach (var item in collection.OfType<JsonObject>())
+                        {
+                            <tr>@foreach (var column in Columns(collection)) { <td><span class="@(column is "status" or "direction" or "entry_type" ? "tag" : "")">@Format(item[column])</span></td> }</tr>
+                        }
+                    </tbody></table></div>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="result-card"><div class="detail-grid">@foreach (var property in data)
+                {
+                    <div class="detail"><small>@Label(property.Key)</small>@if (property.Value is JsonObject money && money.ContainsKey("amount") && money.ContainsKey("currency")) { <strong dir="auto">@Format(money)</strong> } else if (property.Value is JsonObject or JsonArray) { <pre dir="ltr">@property.Value.ToJsonString(Pretty)</pre> } else { <strong dir="auto">@Format(property.Value)</strong> }</div>
+                }</div></div>
+        }
+    }
+}
+
+@code {
+    [Parameter] public LedgerResult? Result { get; set; }
+    private static readonly JsonSerializerOptions Pretty = new(JsonSerializerOptions.Default) { WriteIndented = true };
+    private static readonly Dictionary<string, string> Labels = new() { ["entry_number"] = "شماره سند", ["entry_id"] = "شناسه سند", ["entry_type"] = "نوع سند", ["posted_at"] = "زمان ثبت", ["business_date"] = "تاریخ مالی", ["description"] = "توضیحات", ["direction"] = "جهت", ["amount"] = "مبلغ", ["balance_after"] = "مانده پس از ثبت", ["reference_id"] = "شناسه مرجع", ["account_id"] = "شناسه حساب", ["account_type"] = "نوع حساب", ["total_debit"] = "جمع بدهکار", ["total_credit"] = "جمع بستانکار", ["balance"] = "مانده", ["book"] = "مانده دفتری", ["held"] = "مبلغ رزروشده", ["available"] = "مانده قابل برداشت", ["hold_id"] = "شناسه رزرو", ["transfer_id"] = "شناسه انتقال", ["status"] = "وضعیت", ["expires_at"] = "انقضا", ["created_at"] = "زمان ایجاد", ["is_reversed"] = "برگشت‌خورده", ["line_no"] = "ردیف", ["currency"] = "ارز", ["posting_allowed"] = "مجوز ثبت", ["as_of"] = "زمان گزارش", ["lines"] = "ردیف‌های سند" };
+    private static string Label(string name) => Labels.TryGetValue(name, out var label) ? label : name;
+    private static IEnumerable<string> Columns(JsonArray rows)
+    {
+        var first = rows.OfType<JsonObject>().FirstOrDefault();
+        if (first is null) return [];
+        string[] preferred = ["entry_number", "entry_type", "posted_at", "direction", "amount", "balance_after", "is_reversed", "hold_id", "account_id", "account_type", "status", "transfer_id", "expires_at", "total_debit", "total_credit", "balance", "description", "entry_id"];
+        return preferred.Where(first.ContainsKey);
+    }
+    private static string Format(JsonNode? value)
+    {
+        if (value is null) return "—";
+        if (value is JsonObject obj && obj.ContainsKey("amount")) return $"{Format(obj["amount"])} {obj["currency"]}";
+        if (value is JsonValue item && item.TryGetValue<long>(out var number)) return number.ToString("N0");
+        if (value is JsonValue boolean && boolean.TryGetValue<bool>(out var flag)) return flag ? "بله" : "خیر";
+        return value.ToString();
+    }
+}
