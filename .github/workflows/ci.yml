@@ -29,3 +29,47 @@ jobs:
         run: cp .env.example .env
       - name: Test
         run: dotnet test "tests/Ledger.Tests/Ledger.Tests.csproj" --logger "console;verbosity=normal"
+
+  perf-smoke:
+    needs: [backend]
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: s11ci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare isolated runner credentials
+        run: |
+          umask 077
+          pw=$(openssl rand -hex 24)
+          token=$(openssl rand -hex 32)
+          echo "::add-mask::$pw"
+          echo "::add-mask::$token"
+          echo "S11_BEARER=$token" >> "$GITHUB_ENV"
+          {
+            echo POSTGRES_DB=ledger_s11
+            echo POSTGRES_USER=s11
+            echo POSTGRES_PASSWORD=$pw
+            echo "LEDGER_CONNECTION_STRING=Host=db;Database=ledger_s11;Username=s11;Password=$pw"
+            echo S3_TO_S2_SERVICE_TOKEN=$token
+            for id in S1 S4 S6; do echo "${id}_SERVICE_TOKEN_SHA256=$(openssl rand -hex 32)"; done
+          } > .env
+      - name: Start disposable stack and migrate
+        run: |
+          docker compose up -d db rabbitmq
+          timeout 90 bash -c 'until docker compose exec -T db pg_isready -h localhost -U s11 -d ledger_s11; do sleep 2; done'
+          docker compose up -d --build ledger
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors --max-time 5 http://127.0.0.1:8082/metrics -o /dev/null
+          docker compose exec -T db psql -X -U s11 -d ledger_s11 < perf/seed-ci.sql
+      - name: Check authenticated entries at 20 requests per second
+        run: |
+          mkdir -p "$RUNNER_TEMP/smoke"
+          docker run --rm --network host --user "$(id -u):$(id -g)" -e S11_BEARER -e RATE=20 -e LENGTH=30s -e RESULT_FILE=/out/result.json -v "$PWD/perf:/scripts:ro" -v "$RUNNER_TEMP/smoke:/out" grafana/k6:0.54.0 run --no-usage-report /scripts/entries-s11.js
+          jq -e '.row | .requests >= 600 and .invalid == 0 and .error_rate == 0 and .dropped == 0 and (.p95_ms | type == "number" and . < 200)' "$RUNNER_TEMP/smoke/result.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: entries-smoke
+          path: ${{ runner.temp }}/smoke/result.json
