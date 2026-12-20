@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -65,8 +65,7 @@ public class JournalEntriesService(AppDbContext db)
                     EntryType = line.Entry.EntryType,
                     ReferenceId = line.Entry.ReferenceId,
                     Description = line.Entry.Description,
-                    IsReversed = db.JournalEntries.Any(
-                        entry => entry.ReversesEntryId == line.EntryId)
+                    IsReversed = line.Entry.ReversedByEntry != null
                 })
                 .Take(query.Limit + 1)
                 .ToListAsync(cancellationToken);
