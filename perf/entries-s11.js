@@ -3,7 +3,7 @@ import exec from 'k6/execution';
 import { check } from 'k6';
 const rate = Number(__ENV.RATE);
 export const options = {
-  scenarios: { entries: {executor:'constant-arrival-rate',rate,timeUnit:'1s',duration:__ENV.LENGTH,preAllocatedVUs:20,maxVUs:80,gracefulStop:'12s'} },
+  scenarios: { entries: {executor:'constant-arrival-rate',rate,timeUnit:'1s',duration:__ENV.LENGTH,preAllocatedVUs:80,maxVUs:200,gracefulStop:'12s'} },
   summaryTrendStats: ['med','p(95)','p(99)','max'],
   thresholds: {http_req_duration:['p(95)<200'],http_req_failed:['rate==0'],checks:['rate==1']},
   systemTags:['method','status','name','scenario','expected_response','error_code']
