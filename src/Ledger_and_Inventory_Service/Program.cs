@@ -187,6 +187,11 @@ if (app.Configuration.GetValue<bool>("SeedDemo"))
     await LedgerDemoSeed.RunAsync(db, postingService);
 }
 
+if (app.Configuration.GetValue<bool>("Monitoring:Enabled"))
+{
+    app.UseRouting();
+    Ledger_and_Inventory_Service.Monitoring.RedMetrics.Install(app);
+}
 app.UseCors("Frontend");
 app.UseExceptionHandler();
 app.Use(async (context, next) =>

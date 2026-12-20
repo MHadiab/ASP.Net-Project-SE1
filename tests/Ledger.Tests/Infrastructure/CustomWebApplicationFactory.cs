@@ -1,4 +1,4 @@
-﻿using Ledger_and_Inventory_Service.Data;
+using Ledger_and_Inventory_Service.Data;
 using Ledger_and_Inventory_Service.Services;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -29,6 +29,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
                 ["ConnectionStrings:Default"] = _connectionString,
                 ["Outbox:Enabled"] = "false",
                 ["ServiceAuth:Enabled"] = "false",
+                ["S3_TO_S2_SERVICE_TOKEN"] = string.Empty,
                 ["HoldExpiry:IntervalSeconds"] = "3600"
             };
 
