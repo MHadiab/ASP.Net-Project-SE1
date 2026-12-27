@@ -12,6 +12,14 @@ public sealed class ServiceTokenHandler(IOptionsMonitor<AuthenticationSchemeOpti
     ILoggerFactory logger, UrlEncoder encoder, IOptionsMonitor<ServiceAuthOptions> serviceAuth)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
+    // The cause of a rejection goes to the service log only (never the token itself); the 401 body
+    // is the same for every cause so a caller cannot tell an expired key from an unknown one.
+    private Task<AuthenticateResult> Reject(string reason)
+    {
+        Logger.LogWarning("Service authentication failed: {Reason}", reason);
+        return Task.FromResult(AuthenticateResult.Fail("Invalid service credential"));
+    }
+
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         if (!serviceAuth.CurrentValue.Enabled) return Task.FromResult(AuthenticateResult.NoResult());
@@ -19,15 +27,16 @@ public sealed class ServiceTokenHandler(IOptionsMonitor<AuthenticationSchemeOpti
         if (authorization.Count == 0) return Task.FromResult(AuthenticateResult.NoResult());
         var header = authorization.ToString();
         if (authorization.Count != 1 || !header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-            return Task.FromResult(AuthenticateResult.Fail("Invalid service credential"));
+            return Reject("Authorization header is not a single Bearer credential");
         var token = header[7..];
         if (token.Length is < 32 or > 512 || token.Any(char.IsWhiteSpace))
-            return Task.FromResult(AuthenticateResult.Fail("Invalid service credential"));
+            return Reject("token length is out of range or contains whitespace");
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(token));
         var client = serviceAuth.CurrentValue.Clients.FirstOrDefault(candidate =>
-            (!candidate.ExpiresAt.HasValue || candidate.ExpiresAt > DateTimeOffset.UtcNow)
-            && CryptographicOperations.FixedTimeEquals(hash, Convert.FromHexString(candidate.TokenSha256)));
-        if (client is null) return Task.FromResult(AuthenticateResult.Fail("Invalid service credential"));
+            CryptographicOperations.FixedTimeEquals(hash, Convert.FromHexString(candidate.TokenSha256)));
+        if (client is null) return Reject("unknown token");
+        if (client.ExpiresAt.HasValue && client.ExpiresAt <= DateTimeOffset.UtcNow)
+            return Reject($"expired token of client {client.ClientId}");
         var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, client.ClientId) };
         claims.AddRange(client.Scopes.Select(scope => new Claim("scope", scope)));
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(

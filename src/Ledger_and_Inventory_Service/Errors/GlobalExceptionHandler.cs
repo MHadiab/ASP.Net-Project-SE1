@@ -46,6 +46,9 @@ public class GlobalExceptionHandler(
                 (status, code, title) = (a.Status, a.Code, a.Title);
                 detail = a.Message;
                 break;
+            case BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge }:
+                (status, code, title) = (413, "PAYLOAD_TOO_LARGE", "Request body too large");
+                break;
             case Exception conflict when FindPostgres(conflict) is
             { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation
                 or Npgsql.PostgresErrorCodes.SerializationFailure
