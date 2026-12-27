@@ -1,0 +1,15 @@
+# Session 12. One fingerprint per line, a comment line above each one explaining why.
+
+# False positive: a made-up Idempotency-Key string inside a test, not a secret
+605d5cc577aa914d9523031361cc8dc6e989bb18:tests/Ledger.Tests/ReversalPostingTests.cs:generic-api-key:142
+# False positive: the same made-up test string inside the test's SQL
+605d5cc577aa914d9523031361cc8dc6e989bb18:tests/Ledger.Tests/ReversalPostingTests.cs:generic-api-key:146
+# False positive: same test string, earlier commit
+843d31dba16823f88769ffe823c823d9a7fa4016:tests/Ledger.Tests/ReversalPostingTests.cs:generic-api-key:142
+# False positive: same test string in the test's SQL, earlier commit
+843d31dba16823f88769ffe823c823d9a7fa4016:tests/Ledger.Tests/ReversalPostingTests.cs:generic-api-key:146
+
+# Real secret, already rotated: local-database password committed in .env in week 1. The old value is no
+# longer valid anywhere; the commit cannot be removed from history, so it is ignored only to keep the check green.
+b8b0d6f1800842a1a8babc8c3b026400e035aea3:.env:generic-api-key:2
+b8b0d6f1800842a1a8babc8c3b026400e035aea3:.env:generic-api-key:4

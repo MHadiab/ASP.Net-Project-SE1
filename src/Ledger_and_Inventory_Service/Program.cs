@@ -1,25 +1,17 @@
-using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 using System.Text.Json;
 using Ledger_and_Inventory_Service.Data;
 using Ledger_and_Inventory_Service.Errors;
 using Ledger_and_Inventory_Service.Events;
 using Ledger_and_Inventory_Service.Services;
 using Ledger_and_Inventory_Service.Services.Interfaces;
-using Microsoft.AspNetCore.Builder;
 using Ledger_and_Inventory_Service.Validators;
 using FluentValidation;
 using Ledger_and_Inventory_Service.BackgroundServices;
 using Ledger_and_Inventory_Service.Entities;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using Ledger_and_Inventory_Service.Security;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 
 //import .env file
 try { DotNetEnv.Env.TraversePath().Load(); }
@@ -141,27 +133,31 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
+//CORS: only the Blazor frontend (src/Frontend), never "*". Its origin comes from configuration, for example
+//Cors__AllowedOrigins__0=http://localhost:5200 (use the port your Blazor app really runs on). Empty = nobody.
+builder.Services.AddCors();
+builder.Services.AddOptions<CorsOptions>()
+    .Configure<IConfiguration, IHostEnvironment>((options, configuration, environment) =>
+    {
+        var allowedOrigins = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()?.ToList()
+                             ?? new List<string>();
+        if (allowedOrigins.Any(origin => origin.Trim() == "*"))
+        {
+            throw new InvalidOperationException("Cors:AllowedOrigins must list exact origins, not \"*\".");
+        }
 
-//CORS: allow the React (Vite) frontend
-var allowedOrigins = new List<string>
-{
-    "http://localhost:5173",
-    "http://127.0.0.1:5173"
-};
+        if (environment.IsDevelopment())
+        {
+            allowedOrigins.Add("http://localhost:8088");
+        }
 
-if (builder.Environment.IsDevelopment())
-{
-    allowedOrigins.Add("http://localhost:8088");
-}
-
-builder.Services.AddCors(options =>
-{
-    options.AddPolicy("Frontend", policy => policy
-        .WithOrigins(allowedOrigins.ToArray())
-        .AllowAnyHeader()
-        .AllowAnyMethod()
-        .WithExposedHeaders("X-Correlation-ID"));
-});
+        options.AddPolicy("Frontend", policy => policy
+            .WithOrigins(allowedOrigins.ToArray())
+            .AllowAnyHeader()
+            .AllowAnyMethod()
+            .WithExposedHeaders("X-Correlation-ID"));
+    })
+    .ValidateOnStart();
 
 
 var app = builder.Build();
@@ -203,14 +199,19 @@ app.Use(async (context, next) =>
     context.Response.OnStarting(() =>
     {
         context.Response.Headers["X-Correlation-ID"] = context.TraceIdentifier;
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
         return Task.CompletedTask;
     });
     await next(context);
 });
+app.UseBodySizeLimit();
 app.UseAuthentication();
 app.UseAuthorization();
-app.UseSwagger();
-app.UseSwaggerUI();
+if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger:Enabled"))
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 app.MapControllers();
 app.Run();
 
