@@ -14,7 +14,9 @@
 
 ## ۲. آزمون‌های حمله
 
-فایل `tests/Ledger.Tests/SecurityAttackTests.cs` (دسته‌ی `Attack`) در `ci.yml` روی هر Pull Request اجرا می‌شود: بدون کلید / کلید ناشناخته برای هر پنج Policy، کلید بدشکل و منقضی، یکسان بودن بدنه‌ی ۴۰۱، JWT مشتری و `alg: none`، ۴۰۳ برای کلید بدون Scope (از جمله کلید Read روی ساخت Hold) و برای Reverse بدون هویت S6، کنترل مثبت برای کلیدهای درست، مبلغ نامعتبر (شش حالت)، ارز اشتباه، `limit`، بدنه‌ی بزرگ (۴۱۳)، Mass Assignment، حساب `SYSTEM`، CORS از مبدأ ناشناخته (و کنترل مثبت برای مبدأ تنظیم‌شده‌ی اپ Blazor)، `nosniff`، و Swagger غیرفعال. هر آزمون جز کد پاسخ اثر نداشتن را هم (تعداد Hold، حساب و سند) می‌سنجد. لینک اجرای سبز CI: در ریپو پروژه /docs/reports/
+فایل `tests/Ledger.Tests/SecurityAttackTests.cs` (دسته‌ی `Attack`) در `ci.yml` روی هر Pull Request اجرا می‌شود: بدون کلید / کلید ناشناخته برای هر پنج Policy، کلید بدشکل و منقضی، یکسان بودن بدنه‌ی ۴۰۱، JWT مشتری و `alg: none`، ۴۰۳ برای کلید بدون Scope (از جمله کلید Read روی ساخت Hold) و برای Reverse بدون هویت S6، کنترل مثبت برای کلیدهای درست، مبلغ نامعتبر (شش حالت)، ارز اشتباه، `limit`، بدنه‌ی بزرگ (۴۱۳)، Mass Assignment، حساب `SYSTEM`، CORS از مبدأ ناشناخته (و کنترل مثبت برای مبدأ تنظیم‌شده‌ی اپ Blazor)، `nosniff`، و Swagger غیرفعال. هر آزمون جز کد پاسخ اثر نداشتن را هم (تعداد Hold، حساب و سند) می‌سنجد. لینک اجرای سبز CI: 
+https://github.com/MHadiab/ASP.Net-Project-SE1/actions/runs/52164786026/job/161305813552?pr=49
+https://github.com/MHadiab/ASP.Net-Project-SE1/actions/runs/52164786025/job/161305813316?pr=49
 
 ## ۳. gitleaks و اسکن وابستگی
 
