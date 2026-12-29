@@ -49,7 +49,16 @@ public class GlobalExceptionHandler(
             case BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge }:
                 (status, code, title) = (413, "PAYLOAD_TOO_LARGE", "Request body too large");
                 break;
-            case Exception conflict when FindPostgres(conflict) is
+            // S1 never retries 409. Only explicit AppException conflicts are final.
+            // Expected duplicates already use ON CONFLICT; unknown constraints are server errors.
+            case Exception error when ctx.Request.Path.StartsWithSegments("/api/v1/accounts")
+                && FindPostgres(error) is { SqlState: Npgsql.PostgresErrorCodes.SerializationFailure
+                    or Npgsql.PostgresErrorCodes.DeadlockDetected }:
+                (status, code, title) = (503, "SERVICE_UNAVAILABLE", "Concurrent database change");
+                detail = "Retry the same request with backoff. Preserve the Idempotency-Key for POST.";
+                break;
+            case Exception conflict when !ctx.Request.Path.StartsWithSegments("/api/v1/accounts")
+                && FindPostgres(conflict) is
             { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation
                 or Npgsql.PostgresErrorCodes.SerializationFailure
                 or Npgsql.PostgresErrorCodes.DeadlockDetected }:

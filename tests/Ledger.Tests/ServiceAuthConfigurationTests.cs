@@ -14,7 +14,11 @@ public class ServiceAuthConfigurationTests
     [InlineData(true)]
     public void Production_rejects_disabled_authentication_or_missing_credentials(bool enabled)
     {
-        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Production" });
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+        {
+            EnvironmentName = Environments.Production,
+            DisableDefaults = true // No process credentials or appsettings in this negative test.
+        });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
             { ["ServiceAuth:Enabled"] = enabled.ToString() });
         builder.Services.AddServiceAuthentication(builder.Configuration, builder.Environment);

@@ -29,6 +29,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
                 ["ConnectionStrings:Default"] = _connectionString,
                 ["Outbox:Enabled"] = "false",
                 ["ServiceAuth:Enabled"] = "false",
+                ["S1_TO_S2_SERVICE_TOKEN"] = string.Empty,
                 ["S3_TO_S2_SERVICE_TOKEN"] = string.Empty,
                 ["HoldExpiry:IntervalSeconds"] = "3600"
             };
