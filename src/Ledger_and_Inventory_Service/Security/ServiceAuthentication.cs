@@ -32,30 +32,38 @@ public static class ServicePermissions
 
 public static class ServiceAuthentication
 {
+    public const string S1TokenKey = "S1_TO_S2_SERVICE_TOKEN";
     public const string S3TokenKey = "S3_TO_S2_SERVICE_TOKEN";
 
-    public static void ApplyS3Token(ServiceAuthOptions options, string? rawToken)
+    public static void ApplyS3Token(ServiceAuthOptions options, string? rawToken) =>
+        ApplyToken(options, rawToken, S3TokenKey, "S3", [ServicePermissions.Read, ServicePermissions.Holds]);
+
+    public static void ApplyS1Token(ServiceAuthOptions options, string? rawToken) =>
+        ApplyToken(options, rawToken, S1TokenKey, "S1", [ServicePermissions.Read, ServicePermissions.Accounts]);
+
+    private static void ApplyToken(ServiceAuthOptions options, string? rawToken, string key,
+        string clientId, string[] scopes)
     {
         if (string.IsNullOrWhiteSpace(rawToken)) return;
         var token = rawToken.Trim();
         if (token.Length is < 32 or > 512 || token.Any(char.IsWhiteSpace))
             throw new InvalidOperationException(
-                $"{S3TokenKey} must be 32-512 characters long and contain no whitespace.");
+                $"{key} must be 32-512 characters long and contain no whitespace.");
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
-        var s3 = options.Clients.FirstOrDefault(client => client.ClientId == "S3");
-        if (s3 is null)
-            options.Clients.Add(new ServiceClient
-            {
-                ClientId = "S3", TokenSha256 = hash,
-                Scopes = [ServicePermissions.Read, ServicePermissions.Holds]
-            });
+        var existing = options.Clients.FirstOrDefault(client => client.ClientId == clientId);
+        if (existing is null)
+            options.Clients.Add(new ServiceClient { ClientId = clientId, TokenSha256 = hash, Scopes = scopes });
         else
-            s3.TokenSha256 = hash;
+            existing.TokenSha256 = hash;
     }
     public static IServiceCollection AddServiceAuthentication(this IServiceCollection services,
         IConfiguration configuration, IHostEnvironment environment)
     {
-        services.PostConfigure<ServiceAuthOptions>(options => ApplyS3Token(options, configuration[S3TokenKey]));
+        services.PostConfigure<ServiceAuthOptions>(options =>
+        {
+            ApplyS1Token(options, configuration[S1TokenKey]);
+            ApplyS3Token(options, configuration[S3TokenKey]);
+        });
         services.AddOptions<ServiceAuthOptions>().Bind(configuration.GetSection("ServiceAuth"))
             .Validate(options => options.Enabled || environment.IsDevelopment() || environment.IsEnvironment("Testing"),
                 "Service authentication can only be disabled in Development or Testing.")
