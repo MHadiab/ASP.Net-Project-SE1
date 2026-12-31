@@ -24,10 +24,16 @@ builder.Services.AddServiceAuthentication(builder.Configuration, builder.Environ
 builder.Logging.ClearProviders();
 builder.Logging.AddJsonConsole();
 
+var fundingRequested = builder.Configuration.GetValue<bool>("StagingFunding:Run");
+if (fundingRequested && !builder.Environment.IsStaging())
+    throw new InvalidOperationException("Staging funding is only available in the Staging environment.");
 var connectionString =
-    builder.Configuration.GetConnectionString("Default")
+    (fundingRequested ? builder.Configuration["STAGING_FUNDING_CONNECTION_STRING"]
+        : builder.Configuration.GetConnectionString("Default"))
     ?? throw new InvalidOperationException(
-        "ConnectionStrings__Default is not set");
+        fundingRequested ? "STAGING_FUNDING_CONNECTION_STRING is not set" : "ConnectionStrings__Default is not set");
+if (string.IsNullOrWhiteSpace(connectionString))
+    throw new InvalidOperationException("The database connection string must not be empty.");
 //postgres
 builder.Services.AddDbContext<AppDbContext>(o =>
     o.UseNpgsql(connectionString));
@@ -70,6 +76,7 @@ builder.Services.AddControllers()
 builder.Services.AddScoped<IHoldService, HoldService>();
 builder.Services.AddScoped<IPostingService, PostingService>();
 builder.Services.AddScoped<IdempotencyService>();
+builder.Services.AddScoped<StagingFundingService>();
 builder.Services.AddScoped<ReverseService>();
 builder.Services.AddScoped<ReversalApprovalService>();
 builder.Services.AddHttpClient<IApprovalClient, ApprovalClient>();
@@ -165,6 +172,20 @@ var app = builder.Build();
 if (app.Configuration.GetValue("Database:MigrateOnStartup", true))
 {
     await DatabaseMigrator.MigrateAsync(app.Services, app.Logger);
+}
+if (fundingRequested)
+{
+    var accountId = app.Configuration.GetValue<Guid>("StagingFunding:AccountId");
+    var operationId = app.Configuration.GetValue<Guid>("StagingFunding:OperationId");
+    var amount = app.Configuration.GetValue<long>("StagingFunding:Amount");
+    await using var scope = app.Services.CreateAsyncScope();
+    var result = await scope.ServiceProvider.GetRequiredService<StagingFundingService>()
+        .FundAsync(new StagingFundingRequest(accountId, amount, operationId));
+    Console.WriteLine(JsonSerializer.Serialize(result, new JsonSerializerOptions
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
+    }));
+    return;
 }
 if (app.Configuration.GetValue<bool>("SeedDemo"))
 {
