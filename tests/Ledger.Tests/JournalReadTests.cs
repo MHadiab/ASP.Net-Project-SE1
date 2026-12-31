@@ -21,6 +21,22 @@ public class JournalReadTests(PostgresTestFixture fixture) : IClassFixture<Postg
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
         { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
+    [Fact]
+    public async Task Account_entries_accepts_utc_offset_and_cursor_reused_with_equivalent_z_time()
+    {
+        var seed = await SeedAsync();
+        using var client = fixture.Factory.CreateClient();
+        var path = $"/api/v1/accounts/{seed.Account}/entries?limit=1&from=";
+        var page = await client.GetFromJsonAsync<JournalEntriesResponse>(path + Uri.EscapeDataString("2026-12-11T00:00:00+00:00"), Json);
+        Assert.NotNull(page);
+        Assert.Single(page.Items);
+        Assert.NotNull(page.NextCursor);
+        var next = await client.GetFromJsonAsync<JournalEntriesResponse>(path + "2026-12-11T00:00:00Z&cursor=" + Uri.EscapeDataString(page.NextCursor), Json);
+        Assert.NotNull(next);
+        Assert.Single(next.Items);
+        Assert.NotEqual(page.Items[0].EntryId, next.Items[0].EntryId);
+    }
+
     private async Task<(Guid Reference, Guid Account, JournalEntry[] Entries)> SeedAsync(bool sameTimestamp = false)
     {
         using var scope = fixture.Factory.Services.CreateScope();

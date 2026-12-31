@@ -684,11 +684,11 @@ paths:
         - name: from
           in: query
           required: false
-          description: Inclusive lower bound for posted_at, in UTC with a Z suffix.
+          description: Inclusive lower bound for posted_at, in UTC with a Z or +00:00 suffix. Encode + as %2B in query strings.
           schema:
             type: string
             format: date-time
-            pattern: 'Z$'
+            pattern: '(Z|\+00:00)$'
           example: '2026-10-31T00:00:00Z'
 
         - $ref: '#/components/parameters/Limit'
