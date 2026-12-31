@@ -31,7 +31,7 @@ flowchart LR
 | Hold (پول بلوکه‌شده) | جدول `holds` | ساخت یا آزاد کردن Hold پول مشتری را قفل یا باز می‌کند | کلید `ledger.holds` (S3) |
 | کلید سرویس هر صداکننده | نزد صداکننده خام؛ نزد S2 فقط SHA-256 (جز S3، پایین‌تر) | هر کس کلید را داشته باشد جای آن سرویس درخواست می‌فرستد | هر صداکننده فقط کلید خودش |
 | توکن S3 در محیط S2 (`S3_TO_S2_SERVICE_TOKEN`) | متغیر محیطی کانتینر S2؛ در حافظه هش می‌شود | همان کلید S3 به شکل خام | فقط فرایند S2؛ هرگز در ریپو یا لاگ |
-| توکن Approvals (`S2_APPROVALS_TOKEN`) | متغیر محیطی S2، فرستاده‌شده به S6 | اجازه‌ی `approvals.consume` در S6 | فقط S2 |
+| توکن Approvals (`S2_TO_S6_APPROVALS_KEY`) | متغیر محیطی S2، فرستاده‌شده به S6 | اجازه‌ی `approvals.consume` در S6 | فقط S2 |
 | رمز PostgreSQL و RabbitMQ | `.env` و متغیر محیطی؛ در Staging مقدار تصادفی از `verify` | دسترسی مستقیم به همه‌ی داده‌ها | فقط S2 و دیتابیس |
 | رکوردهای Idempotency (`idempotency_keys`) | PostgreSQL | بدنه‌ی درخواست و پاسخ مالی را نگه می‌دارد | فقط S2 |
 
@@ -63,7 +63,7 @@ flowchart LR
 | S3 | `ledger.read`، `ledger.holds` | ساخت/خواندن/Capture/Release Hold، خواندن موجودی، فهرست Hold و عملیات | `ledger.reverse` از `env/ledger.env` مخزن `labbank-platform` برداشته شد (S3 هرگز Reverse نمی‌زند؛ Reverse مال S6 است) |
 | S1 | `ledger.accounts`، `ledger.read` | ساخت حساب و تغییر وضعیت و Permission، خواندن | بدون تغییر |
 | S4 | `ledger.read` | فقط خواندن | بدون تغییر (ریسک پذیرفته‌شده ۳) |
-| S6 | `ledger.reverse` | Reverse و فهرست تلاش‌های معلق (با هویت S6) | بدون تغییر |
+| S6 | `ledger.read`، `ledger.reverse` | خواندن دفترکل و تراز آزمایشی، Reverse و فهرست تلاش‌های معلق (با هویت S6) | فقط مجوزهای موردنیاز تطبیق و برگشت |
 | هیچ‌کس | `ledger.post` | ثبت مستقیم سند | به هیچ صداکننده‌ای داده نشده؛ فقط برای عملیات دستی اپراتور |
 
 ## ۵. ریسک‌های پذیرفته‌شده

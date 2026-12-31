@@ -41,12 +41,12 @@
 | نام در `.env.example` مخزن `labbank-platform` | صداکننده | سرویس مقصد | مقصد چه چیزی نگه می‌دارد (کلید یا هش) |
 |---|---|---|---|
 | `S3_TO_S2_SERVICE_TOKEN` | S3 | S2 | توکن خام در متغیر محیطی؛ S2 هنگام شروع در حافظه SHA-256 می‌گیرد و با مقایسه‌ی زمان-ثابت بررسی می‌کند |
-| (بدون کلید در `.env.example`؛ هش در `env/ledger.env`) | S1 | S2 | فقط هش (`ServiceAuth__Clients__1__TokenSha256`) |
-| (همان) | S4 | S2 | فقط هش (`ServiceAuth__Clients__2__TokenSha256`) |
-| `S6_SERVICE_TOKEN_SHA256` (فقط Compose محلی) | S6 | S2 | فقط هش |
-| `S2_APPROVALS_TOKEN` (فقط Compose محلی) | S2 | S6 | S6 هش نگه می‌دارد؛ S2 توکن خام را برای صدا زدن S6 دارد |
+| `S1_TO_S2_SERVICE_TOKEN` | S1 | S2 | توکن خام در محیط؛ S2 هش را در زمان شروع محاسبه می‌کند |
+| `S4_TO_S2_SERVICE_TOKEN` | S4 | S2 | توکن خام در محیط؛ S2 هش را در زمان شروع محاسبه می‌کند |
+| `S6_TO_S2_SERVICE_TOKEN` | S6 | S2 | توکن خام در محیط؛ S2 هش را در زمان شروع محاسبه می‌کند |
+| `S2_TO_S6_APPROVALS_KEY` | S2 | S6 | توکن خام برای صدا زدن S6؛ نام قدیمی `S2_APPROVALS_TOKEN` در Compose محلی پشتیبانی می‌شود |
 
-دسترسی هر کلید (AP-07): S3 فقط `ledger.read` و `ledger.holds` (`ledger.reverse` از تنظیمات Staging برداشته شد)، S1 `ledger.accounts` و `ledger.read`، S4 `ledger.read`، S6 `ledger.reverse`. جدول کامل در `docs/threat-model.md`.
+دسترسی پیش‌فرض هر کلید (AP-07): S3 فقط `ledger.read` و `ledger.holds`، S1 `ledger.accounts` و `ledger.read`، S4 `ledger.read`، S6 `ledger.read` و `ledger.reverse`. اگر برای مشتری از قبل scope تنظیم شده باشد، توکن محیطی فقط هش را جایگزین می‌کند و scope را تغییر نمی‌دهد؛ تنظیم S6 موجود باید صریحاً هر دو مجوز را داشته باشد. توکن‌ها باید مجزا و ۳۲ تا ۵۱۲ نویسه بدون فاصله باشند. پیکربندی پلتفرم باید مقادیر متناظر را از محیط به S2 بدهد و هش‌های ثابت قدیمی را حذف کند؛ هیچ مقدار واقعی را در مخزن قرار ندهید.
 
 ## ۶. لاگ و سرآیندها
 
