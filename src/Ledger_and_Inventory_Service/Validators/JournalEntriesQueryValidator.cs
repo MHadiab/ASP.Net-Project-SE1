@@ -10,7 +10,7 @@ namespace Ledger_and_Inventory_Service.Validators;
 public static class JournalEntriesQueryValidator
 {
     private static readonly Regex UtcTimestampPattern = new(
-        @"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$",
+        @"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|\+00:00)$",
         RegexOptions.CultureInvariant,
         TimeSpan.FromSeconds(1));
 
@@ -48,7 +48,7 @@ public static class JournalEntriesQueryValidator
             {
                 throw Invalid(
                     "from must be a valid UTC timestamp, " +
-                    "for example 2026-10-31T00:00:00Z.");
+                    "ending in Z or +00:00.");
             }
 
             from = parsedFrom;
