@@ -34,12 +34,20 @@ public static class ServiceAuthentication
 {
     public const string S1TokenKey = "S1_TO_S2_SERVICE_TOKEN";
     public const string S3TokenKey = "S3_TO_S2_SERVICE_TOKEN";
+    public const string S4TokenKey = "S4_TO_S2_SERVICE_TOKEN";
+    public const string S6TokenKey = "S6_TO_S2_SERVICE_TOKEN";
 
     public static void ApplyS3Token(ServiceAuthOptions options, string? rawToken) =>
         ApplyToken(options, rawToken, S3TokenKey, "S3", [ServicePermissions.Read, ServicePermissions.Holds]);
 
     public static void ApplyS1Token(ServiceAuthOptions options, string? rawToken) =>
         ApplyToken(options, rawToken, S1TokenKey, "S1", [ServicePermissions.Read, ServicePermissions.Accounts]);
+
+    public static void ApplyS4Token(ServiceAuthOptions options, string? rawToken) =>
+        ApplyToken(options, rawToken, S4TokenKey, "S4", [ServicePermissions.Read]);
+
+    public static void ApplyS6Token(ServiceAuthOptions options, string? rawToken) =>
+        ApplyToken(options, rawToken, S6TokenKey, "S6", [ServicePermissions.Read, ServicePermissions.Reverse]);
 
     private static void ApplyToken(ServiceAuthOptions options, string? rawToken, string key,
         string clientId, string[] scopes)
@@ -63,6 +71,8 @@ public static class ServiceAuthentication
         {
             ApplyS1Token(options, configuration[S1TokenKey]);
             ApplyS3Token(options, configuration[S3TokenKey]);
+            ApplyS4Token(options, configuration[S4TokenKey]);
+            ApplyS6Token(options, configuration[S6TokenKey]);
         });
         services.AddOptions<ServiceAuthOptions>().Bind(configuration.GetSection("ServiceAuth"))
             .Validate(options => options.Enabled || environment.IsDevelopment() || environment.IsEnvironment("Testing"),

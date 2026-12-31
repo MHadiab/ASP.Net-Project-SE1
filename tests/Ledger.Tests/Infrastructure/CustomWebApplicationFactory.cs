@@ -31,6 +31,8 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
                 ["ServiceAuth:Enabled"] = "false",
                 ["S1_TO_S2_SERVICE_TOKEN"] = string.Empty,
                 ["S3_TO_S2_SERVICE_TOKEN"] = string.Empty,
+                ["S4_TO_S2_SERVICE_TOKEN"] = string.Empty,
+                ["S6_TO_S2_SERVICE_TOKEN"] = string.Empty,
                 ["HoldExpiry:IntervalSeconds"] = "3600"
             };
 
