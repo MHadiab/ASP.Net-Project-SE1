@@ -5,6 +5,7 @@ using Ledger_and_Inventory_Service.Data;
 using Ledger_and_Inventory_Service.DTOs;
 using Ledger_and_Inventory_Service.Entities;
 using Ledger_and_Inventory_Service.Enums;
+using Ledger_and_Inventory_Service.BackgroundServices;
 using Ledger.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -49,6 +50,44 @@ public class IdempotencyTests(PostgresTestFixture fixture) : IClassFixture<Postg
         : new PostJournalEntryRequest("ADJUSTMENT", "MANUAL", reference, "idempotency test", "IRR",
             new[] { new PostJournalLineRequest(source, "DEBIT", amount),
                 new PostJournalLineRequest(destination, "CREDIT", amount) });
+
+    [Fact]
+    public async Task Expired_response_is_pruned_but_key_cannot_execute_again()
+    {
+        var seed = await SeedAsync();
+        var key = Guid.NewGuid().ToString();
+        var reference = Guid.NewGuid();
+        var body = Body(true, seed.Source, seed.Destination, reference);
+        using var first = await SendAsync("/api/v1/holds", body, key);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        var freshKey = Guid.NewGuid().ToString();
+        using var fresh = await SendAsync("/api/v1/holds", Body(true, seed.Source, seed.Destination, Guid.NewGuid(), 10), freshKey);
+        Assert.Equal(HttpStatusCode.Created, fresh.StatusCode);
+        using (var scope = fixture.Factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await db.Set<IdempotencyRecord>().Where(row => row.Key == key)
+                .ExecuteUpdateAsync(update => update.SetProperty(row => row.RetainUntil, DateTimeOffset.UtcNow.AddMinutes(-1)));
+            await IdempotencyRetentionWorker.PruneBatchAsync(db, CancellationToken.None);
+            var receipt = await db.Set<IdempotencyRecord>().AsNoTracking().SingleAsync(row => row.Key == key);
+            Assert.Null(receipt.ResponseJson);
+            Assert.NotNull((await db.Set<IdempotencyRecord>().AsNoTracking().SingleAsync(row => row.Key == freshKey)).ResponseJson);
+        }
+        using var retry = await SendAsync("/api/v1/holds", body, key);
+        Assert.Equal(HttpStatusCode.Conflict, retry.StatusCode);
+        Assert.Equal("IDEMPOTENCY_RESPONSE_EXPIRED", (await retry.Content.ReadFromJsonAsync<JsonElement>())
+            .GetProperty("code").GetString());
+        using var different = await SendAsync("/api/v1/holds", Body(true, seed.Source, seed.Destination, reference, 40), key);
+        Assert.Equal("IDEMPOTENCY_KEY_REUSED", (await different.Content.ReadFromJsonAsync<JsonElement>())
+            .GetProperty("code").GetString());
+        using var client = fixture.Factory.CreateClient();
+        using var inquiry = await client.GetAsync($"/api/v1/operations?operation=HOLD&idempotency_key={key}");
+        Assert.Equal(HttpStatusCode.Conflict, inquiry.StatusCode);
+        using var verify = fixture.Factory.Services.CreateScope();
+        var context = verify.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.Equal(1, await context.Holds.CountAsync(row => row.ReferenceId == reference));
+        Assert.Equal(40, (await context.AccountBalances.FindAsync(seed.Source))!.HeldAmount);
+    }
 
     [Theory]
     [InlineData(true)]

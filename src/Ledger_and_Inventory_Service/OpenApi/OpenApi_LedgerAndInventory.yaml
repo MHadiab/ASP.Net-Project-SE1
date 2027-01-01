@@ -70,7 +70,9 @@ paths:
       description: |
         Called by S1. The `account_id` must be the same id S1 uses; S2 does not
         generate a new id. Repeating the same request with the same
-        `Idempotency-Key` returns the same response. An existing `account_id`
+        `Idempotency-Key` returns the same response for at least 24 hours.
+        After response cleanup it returns 409 IDEMPOTENCY_RESPONSE_EXPIRED.
+        An existing `account_id`
         with a different body returns 409 CONFLICT. A new account starts with
         `posting_allowed = true`.
       parameters:
@@ -854,7 +856,9 @@ paths:
         which is not permission to use a new key or assume financial failure.
         Retry an uncertain original write with the identical body/key.
         Receipts are retained at least 24 hours. Transfer inquiry survives receipt
-        cleanup. Capture receipts currently have no automatic cleanup.
+        cleanup. After cleanup, other operations return 409
+        IDEMPOTENCY_RESPONSE_EXPIRED and the key remains reserved permanently.
+        Capture receipts currently have no automatic cleanup.
       parameters:
         - name: operation
           in: query
@@ -875,6 +879,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /health:
@@ -930,9 +935,10 @@ components:
       in: header
       required: true
       description: |
-        Repeating a request with the same key and the same body returns the same
-        response. The same key with a different body returns 409
-        IDEMPOTENCY_KEY_REUSED.
+        The original successful response is retained for at least 24 hours.
+        After cleanup, a matching retry returns 409 IDEMPOTENCY_RESPONSE_EXPIRED
+        without executing again. A different body returns 409 IDEMPOTENCY_KEY_REUSED.
+        Capture receipts do not currently expire.
       schema: { type: string, minLength: 1, maxLength: 128 }
     CorrelationId:
       name: X-Correlation-ID
@@ -1071,6 +1077,7 @@ components:
         - NOT_FOUND
         - CONFLICT
         - IDEMPOTENCY_KEY_REUSED
+        - IDEMPOTENCY_RESPONSE_EXPIRED
         - SERVICE_UNAVAILABLE
         - UPSTREAM_TIMEOUT
         - INSUFFICIENT_FUNDS

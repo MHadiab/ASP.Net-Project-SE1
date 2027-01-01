@@ -77,6 +77,7 @@ builder.Services.AddScoped<IHoldService, HoldService>();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<IPostingService, PostingService>();
 builder.Services.AddScoped<IdempotencyService>();
+builder.Services.AddHostedService<IdempotencyRetentionWorker>();
 builder.Services.AddScoped<StagingFundingService>();
 builder.Services.AddScoped<ReverseService>();
 builder.Services.AddScoped<ReversalApprovalService>();

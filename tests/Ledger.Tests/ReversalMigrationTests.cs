@@ -44,6 +44,9 @@ public class ReversalMigrationTests : TestDatabase
         }
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
         Assert.False(db.Database.HasPendingModelChanges());
+        var prior = await new TrialBalanceService(db).GetAsync(new DateOnly(9999, 12, 31), CancellationToken.None);
+        Assert.Equal(80, prior.Accounts.Single(account => account.AccountId == source).TotalDebit);
+        Assert.Equal(80, prior.Accounts.Single(account => account.AccountId == destination).TotalCredit);
         var reversed = await new ReverseService(db, new PostingService(db)).ReverseAsync(original.Id,
             new ReverseEntryRequest("Migration verified", "CSTAR-2-upgrade"), "migration-test", CancellationToken.None);
         Assert.Equal("CSTAR-2-upgrade", reversed.CaseId);
@@ -57,5 +60,8 @@ public class ReversalMigrationTests : TestDatabase
             persisted.Lines.OrderBy(line => line.LineNo).Select(line => (line.Id, line.Direction, line.Amount, line.BalanceAfter)));
         Assert.Equal(100, (await db.AccountBalances.AsNoTracking().SingleAsync(balance => balance.AccountId == source)).BookBalance);
         Assert.Equal(0, (await db.AccountBalances.AsNoTracking().SingleAsync(balance => balance.AccountId == destination)).BookBalance);
+        var after = await new TrialBalanceService(db).GetAsync(new DateOnly(9999, 12, 31), CancellationToken.None);
+        Assert.Equal(80, after.Accounts.Single(account => account.AccountId == source).TotalCredit);
+        Assert.Equal(80, after.Accounts.Single(account => account.AccountId == destination).TotalDebit);
     }
 }

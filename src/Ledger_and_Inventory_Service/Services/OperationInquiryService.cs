@@ -68,7 +68,10 @@ public class OperationInquiryService(AppDbContext db)
             var receipt = await db.Set<IdempotencyRecord>().AsNoTracking()
                 .SingleOrDefaultAsync(row => row.Operation == scope && row.Key == key, ct)
                 ?? throw new AppException("NOT_FOUND", 404, "No committed operation for this key");
-            response = JsonSerializer.Deserialize<JsonElement>(receipt.ResponseJson!);
+            if (receipt.ResponseJson is null)
+                throw new AppException("IDEMPOTENCY_RESPONSE_EXPIRED", 409, "The original response is no longer retained",
+                    "Reconcile using the original transfer identifier.");
+            response = JsonSerializer.Deserialize<JsonElement>(receipt.ResponseJson);
             status = receipt.StatusCode;
             if (scope == "reverse-journal")
             {
