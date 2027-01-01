@@ -5,6 +5,7 @@ using Ledger_and_Inventory_Service.Data;
 using Ledger_and_Inventory_Service.DTOs;
 using Ledger_and_Inventory_Service.Entities;
 using Ledger_and_Inventory_Service.Enums;
+using Ledger_and_Inventory_Service.Errors;
 using Ledger_and_Inventory_Service.Services.Interfaces;
 using Ledger.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -73,6 +74,65 @@ public class HoldExpiryTests(PostgresTestFixture fixture) : IClassFixture<Postgr
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         request.Content = JsonContent.Create(new ReleaseHoldRequest("test"), options: Json);
         return await client.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task Overdue_holds_are_excluded_from_reads_and_new_reservations_before_worker_runs()
+    {
+        var (account, holds) = await SeedAsync((300, true, HoldStatus.Active), (200, false, HoldStatus.Active));
+        using var scope = fixture.Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var balance = await services.GetRequiredService<IBalanceService>().GetBalanceAsync(account, CancellationToken.None);
+        Assert.Equal(200, balance.Held.Amount);
+        Assert.Equal(800, balance.Available.Amount);
+
+        var holdService = services.GetRequiredService<IHoldService>();
+        Assert.Equal("EXPIRED", (await holdService.GetHoldByIdAsync(holds[0], CancellationToken.None)).Status);
+        var query = services.GetRequiredService<IHoldQueryService>();
+        var expired = await query.ListAsync(new HoldListQuery(account, "EXPIRED", null), CancellationToken.None);
+        var active = await query.ListAsync(new HoldListQuery(account, "ACTIVE", null), CancellationToken.None);
+        Assert.Contains(expired.Items, item => item.HoldId == holds[0] && item.Status == "EXPIRED");
+        Assert.DoesNotContain(active.Items, item => item.HoldId == holds[0]);
+
+        var created = await holdService.CreateHoldAsync(new CreateHoldRequest(account, new MoneyDto(800, "IRR"),
+            Guid.NewGuid(), 900, "expiry test"), "expiry-test", null, CancellationToken.None);
+        Assert.Equal("ACTIVE", created.Status);
+        await ExpireAsync();
+        Assert.Equal((1000L, 1000L), await BalanceAsync(account));
+    }
+
+    [Fact]
+    public async Task Release_of_an_overdue_hold_reports_expired_and_decrements_once()
+    {
+        var (account, holds) = await SeedAsync((30, true, HoldStatus.Active));
+        using var response = await ReleaseAsync(holds[0]);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("EXPIRED", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString());
+        await ExpireAsync();
+        Assert.Equal((1000L, 0L), await BalanceAsync(account));
+    }
+
+    [Fact]
+    public async Task Concurrent_holds_cannot_reserve_expired_funds_twice()
+    {
+        var (account, _) = await SeedAsync((300, true, HoldStatus.Active), (200, false, HoldStatus.Active));
+        async Task<bool> ReserveAsync()
+        {
+            using var scope = fixture.Factory.Services.CreateScope();
+            try
+            {
+                await scope.ServiceProvider.GetRequiredService<IHoldService>().CreateHoldAsync(
+                    new CreateHoldRequest(account, new MoneyDto(800, "IRR"), Guid.NewGuid(), 900, null),
+                    "expiry-race", null, CancellationToken.None);
+                return true;
+            }
+            catch (AppException error) when (error.Code == "INSUFFICIENT_FUNDS") { return false; }
+        }
+
+        var results = await Task.WhenAll(ReserveAsync(), ReserveAsync());
+        Assert.Single(results, result => result);
+        await ExpireAsync();
+        Assert.Equal((1000L, 1000L), await BalanceAsync(account));
     }
 
     [Fact]

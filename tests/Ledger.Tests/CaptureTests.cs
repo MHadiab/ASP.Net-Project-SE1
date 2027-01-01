@@ -235,7 +235,7 @@ public class CaptureTests : IClassFixture<PostgresTestFixture>
         Assert.Equal(0L, (await fresh.AccountBalances.FindAsync(seed.Destination))!.BookBalance);
         Assert.Equal(HoldStatus.Active, (await fresh.Holds.FindAsync(seed.Hold))!.Status);
         Assert.False(await fresh.JournalEntries.AnyAsync(x => x.HoldId == seed.Hold));
-        Assert.False(await fresh.Set<CaptureReceipt>().AnyAsync(x => x.Key == key));
+        Assert.False(await fresh.Set<IdempotencyRecord>().AnyAsync(x => x.Operation == "capture" && x.Key == key));
         Assert.NotEqual(Guid.Empty, postedEntryId);
         Assert.False(await fresh.Set<OutboxMessage>().AnyAsync(message => message.AggregateId == postedEntryId));
     }

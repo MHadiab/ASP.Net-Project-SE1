@@ -266,6 +266,7 @@ paths:
       tags: [Holds]
       operationId: listHolds
       summary: List holds (optional)
+      description: An ACTIVE hold whose expiry time has passed is returned and filtered as EXPIRED, even before the expiry worker updates its stored status.
       parameters:
         - name: account_id
           in: query
@@ -296,6 +297,7 @@ paths:
       tags: [Holds]
       operationId: getHold
       summary: Get the status of a hold
+      description: An ACTIVE hold whose expiry time has passed is returned as EXPIRED, even before the expiry worker updates its stored status.
       parameters:
         - $ref: '#/components/parameters/HoldId'
         - $ref: '#/components/parameters/CorrelationId'
@@ -822,7 +824,7 @@ paths:
         captured entry and full reversal, independently of event delivery.
         observed_at is observation time; later operations can change this state.
         An elapsed ACTIVE hold has overall EXPIRED even before the expiry worker
-        frees funds; hold.status remains persisted. A reversed transfer retains
+        updates the stored hold; hold.status remains persisted. A reversed transfer retains
         hold.status=CAPTURED and has overall REVERSED. 404 means no committed hold
         was visible, not proof a timed-out write cannot commit later. Recover
         uncertain writes with the original body/key.

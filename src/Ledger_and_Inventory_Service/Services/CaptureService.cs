@@ -44,14 +44,10 @@ public class CaptureService(AppDbContext db, IPostingService posting) : ICapture
             // Serialize retries of the same key, including keys targeting different holds.
             await db.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT pg_advisory_xact_lock(hashtextextended({idempotencyKey}, 0))", ct);
-            var receipt = await db.Set<CaptureReceipt>().AsNoTracking()
-                .SingleOrDefaultAsync(x => x.Key == idempotencyKey, ct);
-            if (receipt is not null)
+            var idempotency = new IdempotencyService(db);
+            var replay = await idempotency.GetCaptureReplayAsync<CaptureHoldResponse>(idempotencyKey, fingerprint, ct);
+            if (replay is not null)
             {
-                if (receipt.RequestHash != fingerprint)
-                    throw new AppException("IDEMPOTENCY_KEY_REUSED", 409,
-                        "Idempotency key reused with a different request");
-                var replay = JsonSerializer.Deserialize<CaptureHoldResponse>(receipt.ResponseJson)!;
                 await transaction.CommitAsync(ct);
                 return replay;
             }
@@ -139,11 +135,7 @@ public class CaptureService(AppDbContext db, IPostingService posting) : ICapture
                     null, false, entry.CorrelationId, entry.Lines.OrderBy(x => x.LineNo)
                         .Select(x => new JournalLineResponse(x.LineNo, x.AccountId, x.Direction.ToString(),
                             x.Amount, x.BalanceAfter)).ToArray()));
-            db.Set<CaptureReceipt>().Add(new CaptureReceipt
-            {
-                Key = idempotencyKey, RequestHash = fingerprint,
-                ResponseJson = JsonSerializer.Serialize(response)
-            });
+            idempotency.StoreCaptureResponse(idempotencyKey, fingerprint, response);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
             return response;

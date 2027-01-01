@@ -22,10 +22,13 @@ public class HoldQueryService(AppDbContext db) : IHoldQueryService
         HoldStatus? status = query.Status is null ? null : Enum.Parse<HoldStatus>(query.Status, ignoreCase: true);
         var statusName = status?.ToString().ToUpperInvariant();
         var cursor = query.Cursor is null ? null : Decode(query.Cursor, query, statusName);
+        var now = DateTimeOffset.UtcNow;
 
         var holds = db.Holds.AsNoTracking().AsQueryable();
         if (query.AccountId is { } accountId) holds = holds.Where(h => h.AccountId == accountId);
-        if (status is { } wanted) holds = holds.Where(h => h.Status == wanted);
+        if (status == HoldStatus.Active) holds = holds.Where(h => h.Status == HoldStatus.Active && h.ExpiresAt > now);
+        else if (status == HoldStatus.Expired) holds = holds.Where(h => h.Status == HoldStatus.Expired || h.Status == HoldStatus.Active && h.ExpiresAt <= now);
+        else if (status is { } wanted) holds = holds.Where(h => h.Status == wanted);
         if (query.TransferId is { } transferId) holds = holds.Where(h => h.ReferenceId == transferId);
         if (cursor is not null)
         {
@@ -50,7 +53,7 @@ public class HoldQueryService(AppDbContext db) : IHoldQueryService
                     new Cursor(1, query.AccountId, statusName, query.TransferId, last.CreatedAt, last.Id)));
             }
 
-            return new PagedHoldsResponse(page.Select(HoldService.MapToResponse).ToArray(), next);
+            return new PagedHoldsResponse(page.Select(hold => HoldService.MapToResponse(hold, now)).ToArray(), next);
         }
         catch (Exception error) when (error is NpgsqlException { IsTransient: true }
             or InvalidOperationException { InnerException: NpgsqlException { IsTransient: true } })

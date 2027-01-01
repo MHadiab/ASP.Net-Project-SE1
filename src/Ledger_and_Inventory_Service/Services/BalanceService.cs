@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Ledger_and_Inventory_Service.Data;
 using Ledger_and_Inventory_Service.DTOs;
+using Ledger_and_Inventory_Service.Enums;
 using Ledger_and_Inventory_Service.Errors;
 using Ledger_and_Inventory_Service.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -16,9 +17,7 @@ public class BalanceService(AppDbContext db) : IBalanceService
         Guid accountId,
         CancellationToken ct)
     {
-        // One row read from the stored projection, so book and held always
-        // come from the same committed state (strong consistency).
-        // Reads stay allowed even when posting_allowed is false.
+        var now = DateTimeOffset.UtcNow;
         var row = await db.AccountBalances
                       .AsNoTracking()
                       .Where(b => b.AccountId == accountId)
@@ -26,6 +25,9 @@ public class BalanceService(AppDbContext db) : IBalanceService
                       {
                           b.BookBalance,
                           b.HeldAmount,
+                          ExpiredAmount = db.Holds.Where(hold => hold.AccountId == b.AccountId
+                              && hold.Status == HoldStatus.Active && hold.ExpiresAt <= now)
+                              .Sum(hold => (long?)hold.Amount) ?? 0,
                           b.Account.Currency
                       })
                       .FirstOrDefaultAsync(ct)
@@ -40,8 +42,8 @@ public class BalanceService(AppDbContext db) : IBalanceService
         return new BalanceResponse(
             accountId,
             new MoneyDto(row.BookBalance, currency),
-            new MoneyDto(row.HeldAmount, currency),
-            new MoneyDto(row.BookBalance - row.HeldAmount, currency),
-            DateTimeOffset.UtcNow);
+            new MoneyDto(row.HeldAmount - row.ExpiredAmount, currency),
+            new MoneyDto(row.BookBalance - (row.HeldAmount - row.ExpiredAmount), currency),
+            now);
     }
 }

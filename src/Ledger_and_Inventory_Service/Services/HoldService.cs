@@ -36,15 +36,18 @@ public class HoldService(AppDbContext db, ILogger<HoldService> logger) : IHoldSe
                     || existing.Currency != request.Amount.Currency)
                     throw new AppException("CONFLICT", 409, "Transfer already has a hold with different parameters");
                 if (owned is not null) await owned.CommitAsync(ct);
-                return MapToResponse(existing);
+                return MapToResponse(existing, DateTimeOffset.UtcNow);
             }
             if (!account.PostingAllowed)
                 throw new AppException("ACCOUNT_BLOCKED", 422, "Account is blocked");
             if (account.Currency != request.Amount.Currency)
                 throw new AppException("CURRENCY_MISMATCH", 400, "Currency mismatch");
-            if (balance is null || checked(balance.BookBalance - balance.HeldAmount) < request.Amount.Amount)
-                throw new AppException("INSUFFICIENT_FUNDS", 422, "Insufficient available funds");
             var now = DateTimeOffset.UtcNow;
+            var expiredAmount = await db.Holds.AsNoTracking()
+                .Where(hold => hold.AccountId == request.AccountId && hold.Status == HoldStatus.Active && hold.ExpiresAt <= now)
+                .SumAsync(hold => (long?)hold.Amount, ct) ?? 0;
+            if (balance is null || checked(balance.BookBalance - (balance.HeldAmount - expiredAmount)) < request.Amount.Amount)
+                throw new AppException("INSUFFICIENT_FUNDS", 422, "Insufficient available funds");
             var hold = new Hold
             {
                 AccountId = request.AccountId, Amount = request.Amount.Amount,
@@ -76,7 +79,7 @@ public class HoldService(AppDbContext db, ILogger<HoldService> logger) : IHoldSe
     {
         var hold = await db.Holds.AsNoTracking().SingleOrDefaultAsync(row => row.Id == holdId, ct)
             ?? throw new AppException("NOT_FOUND", 404, "Hold not found");
-        return MapToResponse(hold);
+        return MapToResponse(hold, DateTimeOffset.UtcNow);
     }
 
     public async Task<HoldResponse> ReleaseHoldAsync(Guid holdId, ReleaseHoldRequest? request,
@@ -100,7 +103,14 @@ public class HoldService(AppDbContext db, ILogger<HoldService> logger) : IHoldSe
                 throw new AppException("HOLD_ALREADY_CAPTURED", 409, "A captured hold cannot be released");
             if (hold.Status == HoldStatus.Active)
             {
-                hold.Release(request?.Reason);
+                var now = DateTimeOffset.UtcNow;
+                if (hold.ExpiresAt <= now)
+                {
+                    hold.Status = HoldStatus.Expired;
+                    hold.ResolvedAt = now;
+                    hold.ReleaseReason = "expired";
+                }
+                else hold.Release(request?.Reason);
                 balance.HeldAmount = checked(balance.HeldAmount - hold.Amount);
                 balance.Version = checked(balance.Version + 1);
                 balance.UpdatedAt = DateTimeOffset.UtcNow;
@@ -130,8 +140,9 @@ public class HoldService(AppDbContext db, ILogger<HoldService> logger) : IHoldSe
         return balance;
     }
 
-    internal static HoldResponse MapToResponse(Hold hold) => new(
+    internal static HoldResponse MapToResponse(Hold hold, DateTimeOffset? effectiveAt = null) => new(
         hold.Id, hold.AccountId, new MoneyDto(hold.Amount, hold.Currency),
-        hold.Status.ToString().ToUpperInvariant(), hold.ReferenceId, hold.ExpiresAt,
+        (effectiveAt.HasValue && hold.Status == HoldStatus.Active && hold.ExpiresAt <= effectiveAt.Value
+            ? HoldStatus.Expired : hold.Status).ToString().ToUpperInvariant(), hold.ReferenceId, hold.ExpiresAt,
         hold.CapturedEntryId, hold.CreatedAt, hold.ResolvedAt);
 }

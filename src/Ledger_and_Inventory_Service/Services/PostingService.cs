@@ -54,6 +54,12 @@ public class PostingService(AppDbContext db) : IPostingService
 
             var now = DateTimeOffset.UtcNow;
             now = now.AddTicks(-(now.Ticks % 10));
+            var expiredAmounts = await db.Holds.AsNoTracking()
+                .Where(hold => accountIds.Contains(hold.AccountId)
+                    && hold.Status == HoldStatus.Active && hold.ExpiresAt <= now)
+                .GroupBy(hold => hold.AccountId)
+                .Select(group => new { AccountId = group.Key, Amount = group.Sum(hold => hold.Amount) })
+                .ToDictionaryAsync(row => row.AccountId, row => row.Amount, cancellationToken);
             entry.Id = entry.Id == Guid.Empty ? Guid.CreateVersion7() : entry.Id;
             entry.EntryNumber = 0; // PostgreSQL generates the journal number.
             entry.TotalAmount = total;
@@ -82,7 +88,7 @@ public class PostingService(AppDbContext db) : IPostingService
 
                 var allowsNegative = account.AccountType == AccountType.SYSTEM
                                      && account.AllowNegative;
-                if (!allowsNegative && newBookBalance < balance.HeldAmount)
+                if (!allowsNegative && newBookBalance < balance.HeldAmount - expiredAmounts.GetValueOrDefault(line.AccountId))
                     throw new AppException("INSUFFICIENT_FUNDS", 422,
                         "Insufficient available balance",
                         $"Posting would consume reserved or unavailable funds on account {account.Id}.");

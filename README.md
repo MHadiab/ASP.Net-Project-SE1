@@ -86,7 +86,7 @@ Keep the service terminal open and run the following requests in a second termin
 | `GET /api/v1/accounts/{id}/entries` | Read account journal lines from PostgreSQL for S4 |
 
 `POST /api/v1/holds/{holdId}/capture` is also implemented. Apply migrations before
-using it; the capture receipt table stores successful idempotent responses.
+using it; the idempotency table stores successful capture responses.
 Send `Idempotency-Key` (maximum 128 characters) and optionally `X-Correlation-ID`.
 
 Internal transfer body:

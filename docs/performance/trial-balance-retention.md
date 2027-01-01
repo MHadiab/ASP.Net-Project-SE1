@@ -13,5 +13,11 @@ The hourly retention worker clears expired idempotency response bodies in batche
 while permanently retaining operation, key and request hash to prevent re-execution.
 Receipts are retained at least 24 hours after the operation completes. Expired
 replays return `409 IDEMPOTENCY_RESPONSE_EXPIRED`; use transfer inquiry to reconcile.
-Incomplete reversal approvals are excluded. Capture receipts use a separate table
-and are not pruned. Compact key records still grow and require capacity monitoring.
+Incomplete reversal approvals are excluded. Capture receipts are stored in the
+same table and remain exempt from pruning. Compact key records still grow and require capacity monitoring.
+
+The capture receipt migration copies existing responses and request hashes into
+`idempotency_keys` and removes the old table. Stop all older Ledger instances
+before applying it; start only the new version after migration. Older instances
+cannot safely run against the migrated schema. Capture response retention and
+idempotency fingerprints remain unchanged.

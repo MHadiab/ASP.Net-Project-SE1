@@ -56,8 +56,10 @@ public class OperationInquiryService(AppDbContext db)
         int status;
         if (scope == "capture")
         {
-            var receipt = await db.Set<CaptureReceipt>().AsNoTracking().SingleOrDefaultAsync(row => row.Key == key, ct)
+            var receipt = await db.Set<IdempotencyRecord>().AsNoTracking().SingleOrDefaultAsync(row => row.Operation == scope && row.Key == key, ct)
                 ?? throw new AppException("NOT_FOUND", 404, "No committed operation for this key");
+            if (receipt.ResponseJson is null)
+                throw new AppException("IDEMPOTENCY_RESPONSE_EXPIRED", 409, "The original response is no longer retained");
             var capture = JsonSerializer.Deserialize<CaptureHoldResponse>(receipt.ResponseJson)!;
             response = JsonSerializer.SerializeToElement(capture, Json);
             transferId = capture.Hold.TransferId;

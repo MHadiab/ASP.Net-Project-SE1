@@ -13,6 +13,29 @@ namespace Ledger.Tests;
 public class PostingServiceTests : TestDatabase
 {
     [Fact]
+    public async Task Posting_can_use_funds_of_an_expired_hold_before_the_worker_runs()
+    {
+        var (source, destination) = await SeedAsync();
+        await using (var db = CreateContext())
+        {
+            var balance = await db.AccountBalances.SingleAsync(row => row.AccountId == source);
+            balance.HeldAmount = 80;
+            db.Holds.Add(new Hold
+            {
+                AccountId = source, Amount = 80, ReferenceId = Guid.NewGuid(),
+                ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1), CorrelationId = "expired-posting"
+            });
+            await db.SaveChangesAsync();
+        }
+        await using (var db = CreateContext())
+            await new PostingService(db).PostAsync(Transfer(source, destination, 100));
+        await using var verify = CreateContext();
+        var actual = await new BalanceService(verify).GetBalanceAsync(source, CancellationToken.None);
+        Assert.Equal(0, actual.Available.Amount);
+        Assert.Equal(0, actual.Held.Amount);
+    }
+
+    [Fact]
     public async Task Book_balance_matches_net_journal_lines_per_account_after_each_posting()
     {
         var (source, destination) = await SeedAsync();

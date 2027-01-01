@@ -35,7 +35,7 @@
 
 ### رفع
 - داخل یک تراکنش، `SELECT * FROM account_balances WHERE account_id = @id FOR UPDATE` قبل از بررسی موجودی؛ درخواست‌های رقیب پشت این قفل صف می‌کشند و مقدار به‌روز را می‌بینند.
-- بررسی `book − held ≥ amount`، افزایش `held_amount` و درج Hold در همان تراکنش.
+- بررسی موجودی با کسر Holdهای منقضی از `held_amount`، افزایش مقدار ذخیره‌شده و درج Hold در همان تراکنش. Worker بعداً مقدار ذخیره‌شده را اصلاح می‌کند.
 - قفل `FOR SHARE` روی `ledger_accounts` برای ثابت‌ماندن `posting_allowed` و ارز تا پایان تراکنش.
 - Idempotency: `INSERT ... ON CONFLICT (operation, key) DO NOTHING` در `idempotency_keys` در همان تراکنش.
 
@@ -91,7 +91,7 @@ Release و مسیر انقضای خودکار هم همین ترتیب را رع
 
 ### قید پایگاه‌داده
 - `ck_account_balances_held_amount`: `held_amount >= 0` — کسر دوباره از رزرو را رد می‌کند.
-- برای تکرار Capture قید اختصاصی نداریم؛ محافظ اصلی قفل ردیف و بررسی مجدد وضعیت است. Capture با کلید تکراری از جدول `capture_receipts` (کلید اصلی `key`) پاسخ قبلی را برمی‌گرداند.
+- برای تکرار Capture محافظ اصلی قفل ردیف و بررسی مجدد وضعیت است. Capture با کلید تکراری پاسخ قبلی را از جدول `idempotency_keys` با محدودهٔ `capture` برمی‌گرداند.
 
 ### رفتار در Conflict
 Hold غیرفعال به `409` با کدهای `HOLD_ALREADY_CAPTURED`، `HOLD_EXPIRED` یا `HOLD_NOT_ACTIVE` تبدیل می‌شود. `23505`، `40001` و `40P01` غیرمنتظره در `GlobalExceptionHandler` به `409 CONFLICT` نگاشت می‌شوند (در `CaptureService` خطای گذرای Npgsql پیش‌تر `503` می‌شود). Release تکراری `200` می‌گیرد؛ Release روی Hold گرفته‌شده `409 HOLD_ALREADY_CAPTURED`.
