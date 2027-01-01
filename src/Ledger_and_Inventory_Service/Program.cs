@@ -173,6 +173,10 @@ if (app.Configuration.GetValue("Database:MigrateOnStartup", true))
 {
     await DatabaseMigrator.MigrateAsync(app.Services, app.Logger);
 }
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    await SystemAccountSeed.EnsureAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+}
 if (fundingRequested)
 {
     var accountId = app.Configuration.GetValue<Guid>("StagingFunding:AccountId");

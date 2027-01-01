@@ -17,20 +17,20 @@ public class AuditReconciliationTests(PostgresTestFixture fixture) : IClassFixtu
     [Fact]
     public async Task Journal_and_trial_balance_agree_with_books_before_and_after_reversal()
     {
-        var cash = Account(AccountType.SYSTEM);
-        cash.SystemCode = SystemAccountCode.CASH_ISSUANCE;
-        cash.AllowNegative = true;
         var a = Account(AccountType.CUSTOMER);
         var b = Account(AccountType.CUSTOMER);
         var reference = Guid.NewGuid();
+        Guid cashId;
         Guid transferId;
         using (var scope = fixture.Factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            db.LedgerAccounts.AddRange(cash, a, b);
+            cashId = await db.LedgerAccounts.Where(account => account.SystemCode == SystemAccountCode.CASH_ISSUANCE)
+                .Select(account => account.Id).SingleAsync();
+            db.LedgerAccounts.AddRange(a, b);
             await db.SaveChangesAsync();
             var posting = new PostingService(db);
-            var opening = Entry(cash.Id, a.Id, 100, Guid.NewGuid());
+            var opening = Entry(cashId, a.Id, 100, Guid.NewGuid());
             opening.EntryType = JournalEntryType.OPENING_BALANCE;
             opening.ReferenceType = "MANUAL";
             await posting.PostAsync(opening);
@@ -76,7 +76,7 @@ public class AuditReconciliationTests(PostgresTestFixture fixture) : IClassFixtu
             using var scope = fixture.Factory.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var books = await db.AccountBalances.AsNoTracking().ToDictionaryAsync(x => x.AccountId, x => x.BookBalance);
-            CheckAccount(cash.Id, 100, 0);
+            CheckAccount(cashId, 100, 0);
             CheckAccount(a.Id, 40, reversed ? 140 : 100);
             CheckAccount(b.Id, reversed ? 40 : 0, 40);
 

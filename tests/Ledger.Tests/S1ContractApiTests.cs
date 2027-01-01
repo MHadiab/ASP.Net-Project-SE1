@@ -2,6 +2,7 @@
 using System.Text;
 using System.Text.Json;
 using Ledger_and_Inventory_Service.Data;
+using Ledger_and_Inventory_Service.Enums;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -39,6 +40,19 @@ public class S1ContractApiTests : IAsyncLifetime
 
     private static StringContent Json(string raw) =>
         new(raw, Encoding.UTF8, "application/json");
+
+    [Fact]
+    public async Task Startup_creates_clearing_account_and_balance()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var clearing = await db.LedgerAccounts.Include(account => account.Balance)
+            .SingleAsync(account => account.SystemCode == SystemAccountCode.CLEARING);
+
+        Assert.Equal(SystemAccountSeed.ClearingAccountId, clearing.Id);
+        Assert.NotNull(clearing.Balance);
+        Assert.Equal(0, clearing.Balance.BookBalance);
+    }
 
     private Task<HttpResponseMessage> Register(string rawBody, string? key = "k-1")
     {
