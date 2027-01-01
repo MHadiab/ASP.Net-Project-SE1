@@ -11,13 +11,15 @@ using Ledger_and_Inventory_Service.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using System.Security.Claims;
 
 
 namespace Ledger_and_Inventory_Service.Services;
 
 public class LedgerAccountService(
     AppDbContext db,
-    ILogger<LedgerAccountService> logger) : ILedgerAccountService
+    ILogger<LedgerAccountService> logger,
+    IHttpContextAccessor? contextAccessor = null) : ILedgerAccountService
 {
     public async Task<LedgerAccountResponse> CreateAsync(
         CreateLedgerAccountRequest request,
@@ -122,11 +124,27 @@ public class LedgerAccountService(
             return Map(account);
         }
 
+        var oldAllowed = account.PostingAllowed;
+        var oldReason = account.Reason;
         account.PostingAllowed = request.Allowed!.Value;
-        account.Reason = string.IsNullOrWhiteSpace(request.Reason)
-            ? null
-            : request.Reason.Trim();
+        if (!statusNotification)
+            account.Reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
         account.UpdatedAt = DateTimeOffset.UtcNow;
+
+        if (oldAllowed != account.PostingAllowed || oldReason != account.Reason)
+        {
+            var context = contextAccessor?.HttpContext;
+            db.Set<AccountPermissionAudit>().Add(new AccountPermissionAudit
+            {
+                Id = Guid.NewGuid(), AccountId = account.Id,
+                OldAllowed = oldAllowed, NewAllowed = account.PostingAllowed,
+                OldReason = oldReason, NewReason = account.Reason,
+                Source = statusNotification ? "s1-status" : "permission",
+                Actor = context?.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "authentication-disabled",
+                CorrelationId = context?.TraceIdentifier ?? "no-http-context",
+                OccurredAt = account.UpdatedAt
+            });
+        }
 
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);

@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Ledger_and_Inventory_Service.Services;
 
 public sealed record PendingReversalApproval(string IdempotencyKey, string ApprovalId, Guid EntryId,
-    string RequestJson, string InitiatedBy, string CorrelationId, DateTimeOffset CreatedAt);
+    string RequestJson, string InitiatedBy, string CorrelationId, DateTimeOffset CreatedAt, string? LastFailureCode);
 
 public sealed class ReversalApprovalService(AppDbContext db, IApprovalClient approvals)
 {
@@ -107,11 +107,17 @@ public sealed class ReversalApprovalService(AppDbContext db, IApprovalClient app
             throw new AppException("CONFLICT", 409, "Approval operation is already completed");
     }
 
+    public Task<int> MarkInsufficientFundsAsync(string key, CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE reversal_approval_operations SET last_failure_code = 'INSUFFICIENT_FUNDS'
+            WHERE idempotency_key = {key} AND completed_at IS NULL
+            """, ct);
+
     public Task<List<PendingReversalApproval>> GetPendingAsync(CancellationToken ct, int offset = 0) =>
         db.Database.SqlQuery<PendingReversalApproval>($"""
             SELECT idempotency_key AS "IdempotencyKey", approval_id AS "ApprovalId", entry_id AS "EntryId",
                    request_json::text AS "RequestJson", initiated_by AS "InitiatedBy",
-                   correlation_id AS "CorrelationId", created_at AS "CreatedAt"
+                   correlation_id AS "CorrelationId", created_at AS "CreatedAt", last_failure_code AS "LastFailureCode"
             FROM reversal_approval_operations WHERE completed_at IS NULL
             ORDER BY created_at, idempotency_key LIMIT 100 OFFSET {offset}
             """).ToListAsync(ct);
