@@ -199,8 +199,48 @@ public class LedgerAccountAndBalanceServiceTests : IAsyncLifetime
 
         Assert.Equal(2, system.Count);
         Assert.Contains(system, a => a.SystemCode == SystemAccountCode.CLEARING);
+        Assert.Contains(system, a => a.SystemCode == SystemAccountCode.CLEARING && a.Id == SystemAccountSeed.ClearingAccountId);
         Assert.Contains(system, a => a.SystemCode == SystemAccountCode.CASH_ISSUANCE);
         Assert.All(system, a => Assert.True(a.AllowNegative));
+    }
+
+    [Fact]
+    public async Task SystemAccountSeed_preserves_existing_clearing_account()
+    {
+        var existingId = Guid.CreateVersion7();
+        await using (var db = CreateContext())
+        {
+            db.LedgerAccounts.Add(new LedgerAccount
+            {
+                Id = existingId, AccountType = AccountType.SYSTEM,
+                SystemCode = SystemAccountCode.CLEARING, AllowNegative = true,
+                Balance = new AccountBalance { AccountId = existingId }
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = CreateContext())
+            await SystemAccountSeed.EnsureAsync(db);
+
+        await using var verify = CreateContext();
+        Assert.Equal(existingId, await verify.LedgerAccounts
+            .Where(account => account.SystemCode == SystemAccountCode.CLEARING)
+            .Select(account => account.Id).SingleAsync());
+    }
+
+    [Fact]
+    public async Task SystemAccountSeed_handles_concurrent_startups()
+    {
+        async Task SeedAsync()
+        {
+            await using var db = CreateContext();
+            await SystemAccountSeed.EnsureAsync(db);
+        }
+
+        await Task.WhenAll(SeedAsync(), SeedAsync());
+        await using var verify = CreateContext();
+        Assert.Equal(2, await verify.LedgerAccounts.CountAsync(account => account.AccountType == AccountType.SYSTEM));
+        Assert.Equal(2, await verify.AccountBalances.CountAsync());
     }
 
     // ---------------- BalanceService ----------------

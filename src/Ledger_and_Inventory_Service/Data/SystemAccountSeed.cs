@@ -11,10 +11,15 @@ namespace Ledger_and_Inventory_Service.Data;
 // Only system accounts may have a negative balance, so the whole ledger always sums to zero.
 public static class SystemAccountSeed
 {
+    public static readonly Guid ClearingAccountId = Guid.Parse("0192a7d0-0000-7000-8000-000000000010");
+
     public static async Task EnsureAsync(
         AppDbContext db,
         CancellationToken ct = default)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(437913021451)", ct);
+
         foreach (var code in Enum.GetValues<SystemAccountCode>())
         {
             var exists = await db.LedgerAccounts
@@ -22,7 +27,7 @@ public static class SystemAccountSeed
 
             if (exists) continue;
 
-            var id = Guid.CreateVersion7();
+            var id = code == SystemAccountCode.CLEARING ? ClearingAccountId : Guid.CreateVersion7();
             var now = DateTimeOffset.UtcNow;
 
             db.LedgerAccounts.Add(new LedgerAccount
@@ -37,14 +42,7 @@ public static class SystemAccountSeed
             });
         }
 
-        try
-        {
-            await db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateException)
-        {
-            // Another instance seeded at the same moment (unique system_code); nothing to do.
-            db.ChangeTracker.Clear();
-        }
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
     }
 }
