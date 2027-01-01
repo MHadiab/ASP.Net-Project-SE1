@@ -36,6 +36,7 @@ public class RabbitMqOutboxTests : TestDatabase
         };
         var publisherOptions = new OutboxOptions { RabbitMqUrl = url, PublishTimeoutMs = 3000 };
         await using var publisher = new RabbitMqEventPublisher(Options.Create(publisherOptions));
+        await using (await ConnectWhenReadyAsync(factory, ct)) { }
 
         var first = await PostAsync(ct);
         await using (var db = CreateContext())
