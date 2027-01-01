@@ -15,6 +15,29 @@ public class IdempotencyService(AppDbContext db)
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
     };
 
+    internal async Task<TResponse?> GetCaptureReplayAsync<TResponse>(string key, string hash, CancellationToken ct)
+        where TResponse : class
+    {
+        var record = await db.Set<IdempotencyRecord>().AsNoTracking()
+            .SingleOrDefaultAsync(row => row.Operation == "capture" && row.Key == key, ct);
+        if (record is null) return null;
+        if (record.RequestHash != hash)
+            throw new AppException("IDEMPOTENCY_KEY_REUSED", 409, "Idempotency key reused with a different request");
+        if (record.ResponseJson is null)
+            throw new AppException("IDEMPOTENCY_RESPONSE_EXPIRED", 409, "The original response is no longer retained");
+        return JsonSerializer.Deserialize<TResponse>(record.ResponseJson)!;
+    }
+
+    internal void StoreCaptureResponse<TResponse>(string key, string hash, TResponse response)
+    {
+        db.Set<IdempotencyRecord>().Add(new IdempotencyRecord
+        {
+            Operation = "capture", Key = key, RequestHash = hash,
+            ResponseJson = JsonSerializer.Serialize(response), StatusCode = 200,
+            CreatedAt = DateTimeOffset.UtcNow, RetainUntil = DateTimeOffset.MaxValue
+        });
+    }
+
     public async Task<TResponse?> GetReplayAsync<TRequest, TResponse>(string operation, string key,
         TRequest request, CancellationToken ct) where TResponse : class
     {

@@ -22,4 +22,6 @@ ENV ASPNETCORE_HTTP_PORTS=8082
 
 EXPOSE 8082
 
+USER $APP_UID
+
 ENTRYPOINT ["dotnet", "Ledger and Inventory Service.dll"]

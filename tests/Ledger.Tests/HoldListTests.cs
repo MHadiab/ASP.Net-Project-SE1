@@ -32,7 +32,7 @@ public class HoldListTests(PostgresTestFixture fixture) : IClassFixture<Postgres
         var entities = holds.Select(h => new Hold
         {
             AccountId = account, Amount = 10, Status = h.Status, ReferenceId = Guid.NewGuid(),
-            CorrelationId = "hold-list-test", CreatedAt = h.CreatedAt, ExpiresAt = T0.AddDays(30)
+            CorrelationId = "hold-list-test", CreatedAt = h.CreatedAt, ExpiresAt = DateTimeOffset.UtcNow.AddDays(30)
         }).ToList();
         db.Holds.AddRange(entities);
         await db.SaveChangesAsync();

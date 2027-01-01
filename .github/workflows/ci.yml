@@ -30,6 +30,19 @@ jobs:
       - name: Test
         run: dotnet test "tests/Ledger.Tests/Ledger.Tests.csproj" --logger "console;verbosity=normal"
 
+  dashboard:
+    name: Dashboard Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build dashboard
+        run: dotnet build "src/LedgerDashboard/LedgerDashboard.csproj" --configuration Release
+      - name: Test dashboard
+        run: dotnet test "tests/LedgerDashboard.Tests/LedgerDashboard.Tests.csproj" --configuration Release
+
   perf-smoke:
     needs: [backend]
     permissions:

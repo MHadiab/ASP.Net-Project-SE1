@@ -1,6 +1,6 @@
 GRANT USAGE ON SCHEMA public TO :"runtime_role";
 GRANT SELECT, INSERT, UPDATE, DELETE ON
-    ledger_accounts, account_balances, holds, capture_receipts, idempotency_keys, outbox
+    ledger_accounts, account_balances, holds, idempotency_keys, outbox
     TO :"runtime_role";
 GRANT SELECT, INSERT, UPDATE ON reversal_approval_operations TO :"runtime_role";
 REVOKE DELETE, TRUNCATE ON reversal_approval_operations FROM :"runtime_role";
