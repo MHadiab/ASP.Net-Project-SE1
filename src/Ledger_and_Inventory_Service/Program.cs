@@ -74,6 +74,7 @@ builder.Services.AddControllers()
 
 
 builder.Services.AddScoped<IHoldService, HoldService>();
+builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<IPostingService, PostingService>();
 builder.Services.AddScoped<IdempotencyService>();
 builder.Services.AddScoped<StagingFundingService>();

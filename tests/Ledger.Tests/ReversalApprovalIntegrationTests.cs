@@ -111,7 +111,7 @@ public class ReversalApprovalIntegrationTests(PostgresTestFixture fixture) : ICl
         using var failed = await ReverseAsync(seed.EntryId, key, body);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, failed.StatusCode);
         Assert.Contains(await scope.ServiceProvider.GetRequiredService<ReversalApprovalService>().GetPendingAsync(default),
-            row => row.IdempotencyKey == key);
+            row => row.IdempotencyKey == key && row.LastFailureCode == "INSUFFICIENT_FUNDS");
         Assert.False(await db.JournalEntries.AnyAsync(row => row.ReversesEntryId == seed.EntryId));
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE account_balances SET balance_book = 80 WHERE account_id = {seed.Destination}

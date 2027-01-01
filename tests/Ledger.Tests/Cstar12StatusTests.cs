@@ -44,6 +44,47 @@ public class Cstar12StatusTests(PostgresTestFixture fixture) : IClassFixture<Pos
     }
 
     [Fact]
+    public async Task Status_changes_preserve_reason_and_create_one_atomic_audit_per_change()
+    {
+        using var client = fixture.Factory.CreateClient();
+        var id = await Seed();
+        using var put = await client.PutAsJsonAsync($"/api/v1/ledger-accounts/{id}/permission",
+            new { allowed = false, reason = "review" });
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+        await Notify(client, id, true);
+        await Notify(client, id, true);
+        Assert.Equal("review", (await Read(id)).Reason);
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var audit = await db.Set<AccountPermissionAudit>().AsNoTracking()
+            .Where(row => row.AccountId == id).OrderBy(row => row.OccurredAt).ToListAsync();
+        Assert.Equal(2, audit.Count);
+        Assert.Equal((true, false, (string?)null, "review", "permission"),
+            (audit[0].OldAllowed, audit[0].NewAllowed, audit[0].OldReason, audit[0].NewReason, audit[0].Source));
+        Assert.Equal((false, true, "review", "review", "s1-status"),
+            (audit[1].OldAllowed, audit[1].NewAllowed, audit[1].OldReason, audit[1].NewReason, audit[1].Source));
+        Assert.All(audit, row => Assert.False(string.IsNullOrWhiteSpace(row.CorrelationId)));
+    }
+
+    [Fact]
+    public async Task Audit_insert_failure_rolls_back_permission_change()
+    {
+        using var client = fixture.Factory.CreateClient();
+        var id = await Seed();
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE account_permission_audit ADD CONSTRAINT reject_audit CHECK (false) NOT VALID");
+        try
+        {
+            using var response = await client.PatchAsJsonAsync($"/api/v1/accounts/{id}/status", new { active = false });
+            Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+            Assert.True((await Read(id)).PostingAllowed);
+            Assert.False(await db.Set<AccountPermissionAudit>().AnyAsync(row => row.AccountId == id));
+        }
+        finally { await db.Database.ExecuteSqlRawAsync("ALTER TABLE account_permission_audit DROP CONSTRAINT reject_audit"); }
+    }
+
+    [Fact]
     public async Task Duplicate_status_preserves_explicit_reason_timestamp_and_row_version()
     {
         using var client = fixture.Factory.CreateClient();

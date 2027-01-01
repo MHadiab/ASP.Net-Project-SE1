@@ -20,6 +20,16 @@ not evidence of joint S3/S6 approval or deployment.
 | Altered amount, direction, account, currency or reference | Rejected in PostingService before changing balances |
 | Failure at any persistence step | Entire journal, balances, outbox and successful receipt roll back |
 
+Insufficient funds require manual reconciliation with S6 or a retry after funds
+are restored, using the same idempotency key and request. S2 does not create debt,
+partial reversals, or release unrelated holds. A consumed approval with failed
+posting remains in the S6-facing pending list with `last_failure_code` set to
+`INSUFFICIENT_FUNDS`; the pending record is not an automatic S6 case or queue.
+An operator must inspect and coordinate it with S6. Alerting and case assignment
+are not provided by this service. If updating the failure marker fails, S2 logs
+an error and the original pending record remains available without that marker.
+The response remains 422 with no financial effect.
+
 A reversal preserves currency, reference_type, reference_id and hold_id. Each
 original line has a matching line with the same account/amount and the opposite
 direction, including repeated accounts and repeated identical lines. It receives

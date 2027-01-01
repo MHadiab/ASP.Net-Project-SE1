@@ -1349,6 +1349,9 @@ components:
         initiated_by: { type: string }
         correlation_id: { type: string }
         created_at: { type: string, format: date-time }
+        last_failure_code:
+          type: [string, 'null']
+          description: INSUFFICIENT_FUNDS indicates a consumed approval requiring liquidity or manual reconciliation.
     TransferOperationResponse:
       type: object
       required: [transfer_id, observed_at, state, hold, capture, reversal]

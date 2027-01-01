@@ -52,6 +52,63 @@ namespace Ledger_and_Inventory_Service.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Ledger_and_Inventory_Service.Entities.AccountPermissionAudit", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("account_id");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("actor");
+
+                    b.Property<string>("CorrelationId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("correlation_id");
+
+                    b.Property<bool>("NewAllowed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("new_allowed");
+
+                    b.Property<string>("NewReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("new_reason");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<bool>("OldAllowed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("old_allowed");
+
+                    b.Property<string>("OldReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("old_reason");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("source");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "OccurredAt");
+
+                    b.ToTable("account_permission_audit", (string)null);
+                });
+
             modelBuilder.Entity("Ledger_and_Inventory_Service.Entities.CaptureReceipt", b =>
                 {
                     b.Property<string>("Key")
@@ -507,6 +564,15 @@ namespace Ledger_and_Inventory_Service.Migrations
                         .IsRequired();
 
                     b.Navigation("Account");
+                });
+
+            modelBuilder.Entity("Ledger_and_Inventory_Service.Entities.AccountPermissionAudit", b =>
+                {
+                    b.HasOne("Ledger_and_Inventory_Service.Entities.LedgerAccount", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Ledger_and_Inventory_Service.Entities.JournalEntry", b =>
