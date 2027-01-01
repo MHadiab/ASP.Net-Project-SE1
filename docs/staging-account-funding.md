@@ -16,7 +16,7 @@ dotnet run --project '.\src\Ledger_and_Inventory_Service\Ledger and Inventory Se
   "--StagingFunding:OperationId=$operationId"
 ```
 
-The amount is a positive integer in IRR. Re-run with the **same** account, amount and operation ID after an uncertain result; the existing idempotency receipt replays the result, while changing the request under the same ID is rejected. The configured idempotency retention is at least 24 hours; do not assume replay protection forever. A fresh operation ID is a new funding operation, not a retry. The command outputs the journal entry ID and number on success.
+The amount is a positive integer in IRR. Re-run with the **same** account, amount and operation ID after an uncertain result; the existing idempotency receipt replays the result for at least 24 hours, while changing the request under the same ID is rejected. After response cleanup, a retry returns `IDEMPOTENCY_RESPONSE_EXPIRED` without repeating the funding. Reconcile the original operation rather than creating a new operation ID. The command outputs the journal entry ID and number on success.
 
 The operation ensures system accounts exist, then uses `PostingService` to debit `CASH_ISSUANCE` and credit the existing customer account in one transaction with an idempotency receipt and `EntryPosted` outbox message. It does not directly edit balances. A blocked account, missing account, failed posting or database error must be investigated before retrying. Schema migrations run on startup unless `Database__MigrateOnStartup=false` is explicitly configured.
 

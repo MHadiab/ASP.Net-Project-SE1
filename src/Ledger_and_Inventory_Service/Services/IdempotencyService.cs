@@ -24,7 +24,7 @@ public class IdempotencyService(AppDbContext db)
         var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request, Json)));
         if (record.RequestHash != hash)
             throw new AppException("IDEMPOTENCY_KEY_REUSED", 409, "Idempotency key reused with a different request");
-        return JsonSerializer.Deserialize<TResponse>(record.ResponseJson!, Json);
+        return DeserializeReplay<TResponse>(record);
     }
 
     public async Task<TResponse> ExecuteAsync<TRequest, TResponse>(string operation, string? key,
@@ -56,12 +56,13 @@ public class IdempotencyService(AppDbContext db)
                     "Idempotency key reused with a different request");
             if (inserted == 0)
             {
-                var replay = JsonSerializer.Deserialize<TResponse>(record.ResponseJson!, Json)!;
+                var replay = DeserializeReplay<TResponse>(record);
                 await transaction.CommitAsync(ct);
                 return replay;
             }
             var result = await action();
             record.ResponseJson = JsonSerializer.Serialize(result, Json);
+            record.RetainUntil = DateTimeOffset.UtcNow.AddHours(24);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
             return result;
@@ -76,5 +77,13 @@ public class IdempotencyService(AppDbContext db)
             db.ChangeTracker.Clear();
             throw;
         }
+    }
+
+    private static TResponse DeserializeReplay<TResponse>(IdempotencyRecord record)
+    {
+        if (record.ResponseJson is null)
+            throw new AppException("IDEMPOTENCY_RESPONSE_EXPIRED", 409, "The original response is no longer retained",
+                "The operation will not be executed again. Reconcile using the original transfer identifier.");
+        return JsonSerializer.Deserialize<TResponse>(record.ResponseJson, Json)!;
     }
 }
