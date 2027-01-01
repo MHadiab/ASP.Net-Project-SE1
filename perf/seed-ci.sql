@@ -5,7 +5,17 @@ SET LOCAL TIME ZONE 'UTC';
 SET LOCAL lock_timeout = '5s';
 DO $$ BEGIN
  IF current_database() <> 'ledger_s11' OR current_user <> 's11' THEN RAISE EXCEPTION 'Wrong database or user'; END IF;
- IF (SELECT count(*) FROM public."__EFMigrationsHistory") <> 9 THEN RAISE EXCEPTION 'Expected 9 migrations'; END IF;
+ IF (SELECT count(*) FROM public."__EFMigrationsHistory" WHERE "MigrationId" IN (
+     '20261024203011_AddJournalEntriesAndLines',
+     '20261028140625_CreateHoldEntity',
+     '20261030185603_AddLedgerAccountsAndBalances',
+     '20261113211939_AddCaptureReceipts',
+     '20261206175306_AddIdempotencyKeys',
+     '20261206191230_AddEntryPostedOutbox',
+     '20261212120000_EnforceJournalImmutability',
+     '20261212130000_AddReversalCaseId',
+     '20261218120000_AddReversalApprovalOperations'
+ )) <> 9 THEN RAISE EXCEPTION 'Required baseline migrations are missing'; END IF;
 END $$;
 LOCK TABLE ledger_accounts,account_balances,journal_entries,journal_lines IN SHARE ROW EXCLUSIVE MODE;
 DO $$ BEGIN

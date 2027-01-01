@@ -15,6 +15,18 @@ public class IdempotencyService(AppDbContext db)
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
     };
 
+    public async Task<TResponse?> GetReplayAsync<TRequest, TResponse>(string operation, string key,
+        TRequest request, CancellationToken ct) where TResponse : class
+    {
+        var record = await db.Set<IdempotencyRecord>().AsNoTracking()
+            .SingleOrDefaultAsync(row => row.Operation == operation && row.Key == key, ct);
+        if (record is null) return null;
+        var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request, Json)));
+        if (record.RequestHash != hash)
+            throw new AppException("IDEMPOTENCY_KEY_REUSED", 409, "Idempotency key reused with a different request");
+        return JsonSerializer.Deserialize<TResponse>(record.ResponseJson!, Json);
+    }
+
     public async Task<TResponse> ExecuteAsync<TRequest, TResponse>(string operation, string? key,
         TRequest request, int statusCode, Func<Task<TResponse>> action, CancellationToken ct)
     {
@@ -57,7 +69,10 @@ public class IdempotencyService(AppDbContext db)
         catch
         {
             if (transaction.GetDbTransaction().Connection is not null)
-                await transaction.RollbackAsync(CancellationToken.None);
+            {
+                try { await transaction.RollbackAsync(CancellationToken.None); }
+                catch (InvalidOperationException) { }
+            }
             db.ChangeTracker.Clear();
             throw;
         }

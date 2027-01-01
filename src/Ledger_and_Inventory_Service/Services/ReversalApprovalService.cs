@@ -40,6 +40,8 @@ public sealed class ReversalApprovalService(AppDbContext db, IApprovalClient app
 
         var original = await db.JournalEntries.AsNoTracking().SingleOrDefaultAsync(row => row.Id == entryId, ct)
             ?? throw new AppException("NOT_FOUND", 404, "Journal entry not found");
+        if (original.EntryType == Ledger_and_Inventory_Service.Entities.JournalEntryType.REVERSAL)
+            throw new AppException("ENTRY_NOT_REVERSIBLE", 409, "A reversal entry cannot be reversed");
         if (original.TotalAmount != request.Amount.Amount || original.Currency != request.Amount.Currency)
             throw new AppException("ERROR_VALIDATION", 400, "Amount must match the full original journal amount");
 
@@ -60,14 +62,41 @@ public sealed class ReversalApprovalService(AppDbContext db, IApprovalClient app
             throw new AppException("IDEMPOTENCY_KEY_REUSED", 409, "Idempotency key reused with a different request");
     }
 
-    public async Task ConsumeAndCompleteAsync(Guid entryId, ReverseEntryRequest request, string key,
-        string correlationId, Guid reversalId, CancellationToken ct)
+    public async Task<T> WithEntryLockAsync<T>(Guid entryId, Func<Task<T>> action, CancellationToken ct)
+    {
+        await db.Database.OpenConnectionAsync(ct);
+        var lockKey = "approval-reverse:" + entryId;
+        var acquired = false;
+        try
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_lock(hashtextextended({lockKey}, 0))", ct);
+            acquired = true;
+            return await action();
+        }
+        finally
+        {
+            if (acquired)
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_unlock(hashtextextended({lockKey}, 0))", CancellationToken.None);
+            await db.Database.CloseConnectionAsync();
+        }
+    }
+
+    public async Task<ApprovalConsumption> ConsumeAsync(Guid entryId, ReverseEntryRequest request, string key,
+        string correlationId, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is not null)
+            throw new InvalidOperationException("Approval consumption must run outside the posting transaction.");
+        if (await db.JournalEntries.AsNoTracking().AnyAsync(entry => entry.ReversesEntryId == entryId, ct))
+            throw new AppException("ENTRY_ALREADY_REVERSED", 409, "The entry has already been reversed");
+        return await approvals.ConsumeAsync(request.ApprovalId!,
+            new ApprovalConsumeRequest(request.CaseId!, entryId, request.Amount!.Amount, request.Amount.Currency),
+            key, correlationId, ct);
+    }
+
+    public async Task CompleteAsync(string key, Guid reversalId, ApprovalConsumption evidence, CancellationToken ct)
     {
         if (db.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Approval completion requires the posting transaction.");
-        var evidence = await approvals.ConsumeAsync(request.ApprovalId!,
-            new ApprovalConsumeRequest(request.CaseId!, entryId, request.Amount!.Amount, request.Amount.Currency),
-            key, correlationId, ct);
         var updated = await db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE reversal_approval_operations
             SET completed_at = {DateTimeOffset.UtcNow}, reversal_id = {reversalId},

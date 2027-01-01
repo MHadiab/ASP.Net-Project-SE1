@@ -5,6 +5,7 @@ using Ledger_and_Inventory_Service.Events;
 using Ledger_and_Inventory_Service.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Ledger.Tests;
 
@@ -126,6 +127,10 @@ public class OutboxTests : TestDatabase
         {
             Assert.False(await new OutboxDispatcher(secondDb, publisher, NullLogger<OutboxDispatcher>.Instance)
                 .DispatchNextAsync(timeout.Token));
+            using var updateTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await secondDb.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE outbox SET attempt_count = attempt_count WHERE aggregate_id = {entry.Id}
+                """, updateTimeout.Token);
         }
         finally { publisher.Release.TrySetResult(); }
         Assert.True(await first);
@@ -144,5 +149,42 @@ public class OutboxTests : TestDatabase
             Started.TrySetResult();
             await Release.Task.WaitAsync(ct);
         }
+    }
+
+    [Fact]
+    public async Task Failed_event_is_deferred_and_quarantined_without_blocking_the_next_event()
+    {
+        var firstEntry = await CreateTransferAsync();
+        var secondEntry = await CreateTransferAsync();
+        await using (var db = CreateContext())
+        {
+            await new PostingService(db).PostAsync(firstEntry);
+            await new PostingService(db).PostAsync(secondEntry);
+        }
+        await using var dispatcherDb = CreateContext();
+        var publisher = new SelectivePublisher(firstEntry.Id);
+        var dispatcher = new OutboxDispatcher(dispatcherDb, publisher, NullLogger<OutboxDispatcher>.Instance,
+            Options.Create(new OutboxOptions { MaxAttempts = 2, RetryBaseDelayMs = 60000 }));
+        await Assert.ThrowsAsync<IOException>(() => dispatcher.DispatchNextAsync(default));
+        Assert.True(await dispatcher.DispatchNextAsync(default));
+        await using var verify = CreateContext();
+        var first = await verify.Set<OutboxMessage>().AsNoTracking().SingleAsync(row => row.AggregateId == firstEntry.Id);
+        Assert.Equal(1, first.AttemptCount);
+        Assert.NotNull(first.NextAttemptAt);
+        Assert.NotNull((await verify.Set<OutboxMessage>().AsNoTracking().SingleAsync(row => row.AggregateId == secondEntry.Id)).PublishedAt);
+        await verify.Set<OutboxMessage>().Where(row => row.EventId == first.EventId)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.NextAttemptAt, (DateTimeOffset?)null));
+        await Assert.ThrowsAsync<IOException>(() => dispatcher.DispatchNextAsync(default));
+        first = await verify.Set<OutboxMessage>().AsNoTracking().SingleAsync(row => row.EventId == first.EventId);
+        Assert.Equal(2, first.AttemptCount);
+        Assert.NotNull(first.QuarantinedAt);
+        Assert.Null(first.PublishedAt);
+        Assert.False(await dispatcher.DispatchNextAsync(default));
+    }
+
+    private sealed class SelectivePublisher(Guid failingAggregate) : IEventPublisher
+    {
+        public Task PublishAsync(OutboxMessage message, CancellationToken ct) =>
+            message.AggregateId == failingAggregate ? Task.FromException(new IOException("failure")) : Task.CompletedTask;
     }
 }
