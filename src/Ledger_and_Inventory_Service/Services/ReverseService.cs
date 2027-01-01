@@ -48,8 +48,11 @@ public class ReverseService(AppDbContext db, IPostingService posting)
         }
         catch
         {
-            if (transaction.GetDbTransaction().Connection is not null)
-                await transaction.RollbackAsync(CancellationToken.None);
+            if (owned is not null && transaction.GetDbTransaction().Connection is not null)
+            {
+                try { await transaction.RollbackAsync(CancellationToken.None); }
+                catch (InvalidOperationException) { }
+            }
             db.ChangeTracker.Clear();
             throw;
         }

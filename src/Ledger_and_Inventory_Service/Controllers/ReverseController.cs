@@ -19,15 +19,22 @@ public class ReverseController(ReverseService reverse, IdempotencyService idempo
     {
         if (!Guid.TryParseExact(entryId, "D", out var parsed) || parsed == Guid.Empty)
             throw new AppException("ERROR_VALIDATION", 400, "entryId must be a non-empty UUID");
-        await approval.PrepareAsync(parsed, request, key,
-            User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "authentication-disabled", HttpContext.TraceIdentifier, ct);
-        var response = await idempotency.ExecuteAsync("reverse-journal", key, new { entryId = parsed, request }, 201,
-            async () =>
-            {
-                var reversal = await reverse.ReverseAsync(parsed, request, HttpContext.TraceIdentifier, ct);
-                await approval.ConsumeAndCompleteAsync(parsed, request, key!, HttpContext.TraceIdentifier, reversal.EntryId, ct);
-                return reversal;
-            }, ct);
+        var response = await approval.WithEntryLockAsync(parsed, async () =>
+        {
+            await approval.PrepareAsync(parsed, request, key,
+                User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "authentication-disabled", HttpContext.TraceIdentifier, ct);
+            var idempotencyRequest = new { entryId = parsed, request };
+            var replay = await idempotency.GetReplayAsync<object, JournalEntryResponse>("reverse-journal", key!, idempotencyRequest, ct);
+            if (replay is not null) return replay;
+            var evidence = await approval.ConsumeAsync(parsed, request, key!, HttpContext.TraceIdentifier, ct);
+            return await idempotency.ExecuteAsync("reverse-journal", key, idempotencyRequest, 201,
+                async () =>
+                {
+                    var reversal = await reverse.ReverseAsync(parsed, request, HttpContext.TraceIdentifier, ct);
+                    await approval.CompleteAsync(key!, reversal.EntryId, evidence, ct);
+                    return reversal;
+                }, ct);
+        }, ct);
         return StatusCode(201, response);
     }
 

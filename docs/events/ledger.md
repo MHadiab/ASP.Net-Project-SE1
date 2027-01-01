@@ -86,9 +86,12 @@ removes the journal and event together. Replaying an idempotent request does
 not create another event.
 
 The relay polls every 500 ms by default and sends up to 100 events per cycle.
-It locks one pending row using `FOR UPDATE SKIP LOCKED`, publishes with confirms,
-and then commits `published_at`. Broker errors leave the row pending and trigger
-a later retry. There is no broker I/O in the business transaction.
+It atomically claims an eligible row with a time-limited lease, commits the claim,
+publishes with confirms, and records `published_at` only if it still owns the lease.
+No database transaction remains open while waiting for the broker. Failed events
+use exponential backoff so other eligible events can proceed. After the configured
+maximum attempts, an event is quarantined and requires operator intervention.
+An expired lease can be claimed again after a worker crash.
 
 If the relay stops after a broker confirm but before committing `published_at`,
 the event is delivered again. Its saved payload, occurrence time, and event ID
@@ -103,8 +106,17 @@ retained; there is no automatic cleanup or historical journal backfill.
   nonempty URL exists. Disabling the relay still stores events.
 - `Outbox__PollIntervalMs`: default `500`.
 - `Outbox__PublishTimeoutMs`: default `5000`, including connection and confirm.
+- `Outbox__RetryBaseDelayMs`, `Outbox__RetryMaxDelayMs`: defaults `1000` and `300000`.
+- `Outbox__MaxAttempts`: default `20`; reaching this limit quarantines the event,
+  including after prolonged broker outages. Monitor `outbox.quarantined_at` and
+  alert an operator; quarantine preserves the row but stops automatic delivery.
 - Docker Compose passes `LEDGER_RABBITMQ_URL` into the container as
   `RABBITMQ_URL`. Its default points to the local `rabbitmq` service.
+
+After fixing the cause, an operator can requeue a quarantined event with
+`UPDATE outbox SET quarantined_at = NULL, attempt_count = 0, next_attempt_at = NULL, last_error = NULL WHERE event_id = '<event UUID>' AND published_at IS NULL;`.
+Confirm the cause is fixed before requeueing. Redelivery can duplicate an event;
+consumers must deduplicate by `event_id`.
 
 `OutboxTests` check event contents, transaction visibility, rollback, failed
 outbox insertion, and competing relay locks. Capture and idempotency tests

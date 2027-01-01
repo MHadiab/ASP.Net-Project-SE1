@@ -49,10 +49,12 @@ public class RabbitMqOutboxTests : TestDatabase
         await using (var channel = await connection.CreateChannelAsync(cancellationToken: ct))
         {
             await DeclareConsumerAsync(channel, ct);
+            await RetryNowAsync(first.EventId, ct);
             await using (var db = CreateContext())
                 await Assert.ThrowsAsync<IOException>(() => Dispatcher(db,
                     new FailAfterConfirmation(publisher)).DispatchNextAsync(ct));
             Assert.Null((await FindAsync(first.EventId, ct)).PublishedAt);
+            await RetryNowAsync(first.EventId, ct);
             await using (var db = CreateContext()) Assert.True(await Dispatcher(db, publisher).DispatchNextAsync(ct));
             Assert.NotNull((await FindAsync(first.EventId, ct)).PublishedAt);
             var original = await ReceiveAsync(channel, ct);
@@ -73,6 +75,7 @@ public class RabbitMqOutboxTests : TestDatabase
         await broker.StartAsync(ct);
         publisherOptions.RabbitMqUrl = $"amqp://outbox-test:outbox-test@{broker.Hostname}:{broker.GetMappedPublicPort(5672)}/";
         factory.Uri = new Uri(publisherOptions.RabbitMqUrl);
+        await RetryNowAsync(pending.EventId, ct);
         await using (var connection = await ConnectWhenReadyAsync(factory, ct))
         await using (var channel = await connection.CreateChannelAsync(cancellationToken: ct))
         {
@@ -87,6 +90,13 @@ public class RabbitMqOutboxTests : TestDatabase
 
     private static OutboxDispatcher Dispatcher(AppDbContext db, IEventPublisher publisher) =>
         new(db, publisher, NullLogger<OutboxDispatcher>.Instance);
+
+    private async Task RetryNowAsync(Guid eventId, CancellationToken ct)
+    {
+        await using var db = CreateContext();
+        await db.Set<OutboxMessage>().Where(row => row.EventId == eventId)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.NextAttemptAt, (DateTimeOffset?)null), ct);
+    }
 
     private static async Task<IConnection> ConnectWhenReadyAsync(ConnectionFactory factory, CancellationToken ct)
     {

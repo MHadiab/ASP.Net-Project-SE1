@@ -57,6 +57,70 @@ public class ReversalApprovalIntegrationTests(PostgresTestFixture fixture) : ICl
     private static ReverseEntryRequest Body(Guid entryId, string approval) =>
         new("Correction", "case-1", approval, entryId, new MoneyDto(80, "IRR"));
 
+    [Fact]
+    public async Task Slow_approval_does_not_lock_account_balances_and_replay_does_not_call_s6()
+    {
+        var seed = await SeedAsync();
+        var approval = Guid.NewGuid().ToString();
+        var key = Guid.NewGuid().ToString();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var continuation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Factory.Approvals.Started[approval] = started;
+        fixture.Factory.Approvals.Continue[approval] = continuation;
+        var request = ReverseAsync(seed.EntryId, key, Body(seed.EntryId, approval));
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            using var scope = fixture.Factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE account_balances SET balance_book = balance_book WHERE account_id = {seed.Source}
+                """, timeout.Token);
+        }
+        finally
+        {
+            continuation.TrySetResult();
+            fixture.Factory.Approvals.Started.TryRemove(approval, out _);
+            fixture.Factory.Approvals.Continue.TryRemove(approval, out _);
+        }
+        using var response = await request;
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        fixture.Factory.Approvals.Reject[approval] = true;
+        try
+        {
+            using var replay = await ReverseAsync(seed.EntryId, key, Body(seed.EntryId, approval));
+            Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+            Assert.Equal(await response.Content.ReadAsStringAsync(), await replay.Content.ReadAsStringAsync());
+        }
+        finally { fixture.Factory.Approvals.Reject.TryRemove(approval, out _); }
+    }
+
+    [Fact]
+    public async Task Consumed_approval_remains_recoverable_when_posting_has_insufficient_funds()
+    {
+        var seed = await SeedAsync();
+        var approval = Guid.NewGuid().ToString();
+        var key = Guid.NewGuid().ToString();
+        var body = Body(seed.EntryId, approval);
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE account_balances SET balance_book = 0 WHERE account_id = {seed.Destination}
+            """);
+        using var failed = await ReverseAsync(seed.EntryId, key, body);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, failed.StatusCode);
+        Assert.Contains(await scope.ServiceProvider.GetRequiredService<ReversalApprovalService>().GetPendingAsync(default),
+            row => row.IdempotencyKey == key);
+        Assert.False(await db.JournalEntries.AnyAsync(row => row.ReversesEntryId == seed.EntryId));
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE account_balances SET balance_book = 80 WHERE account_id = {seed.Destination}
+            """);
+        using var retried = await ReverseAsync(seed.EntryId, key, body);
+        Assert.Equal(HttpStatusCode.Created, retried.StatusCode);
+        Assert.Single(await db.JournalEntries.Where(row => row.ReversesEntryId == seed.EntryId).ToListAsync());
+    }
+
     [Theory]
     [InlineData(JournalEntryType.TRANSFER_INTERNAL)]
     [InlineData(JournalEntryType.TRANSFER_EXTERNAL)]

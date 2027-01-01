@@ -33,6 +33,11 @@ it does not certify deployment or acceptance by S3 or S6.
   consume an eligible approval and replay the same evidence for the same key
   and body. An approval is valid for one reversal only.
 - S2 commits the reversal, balances, outbox, receipt and approval audit together.
+- S2 consumes the approval before opening the posting transaction; account balance
+  locks are not held during the S6 call. Attempts for one original entry are
+  serialized. If consumption succeeds but posting fails, the operation remains
+  pending: retry with the same key and body, or reconcile manually with S6.
+  A successful receipt can be replayed even when S6 is unavailable.
   S6 rejection or an unavailable/invalid approval response cannot commit the
   reversal. S2 may retain a pending attempt for reconciliation. `409` can mean
   approval rejection, prior reversal, or key conflict; inspect the problem code.
